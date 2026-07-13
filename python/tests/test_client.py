@@ -1,0 +1,95 @@
+"""Tests against a local stub HTTP server (dependency-free)."""
+
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from shadpay import ApiError, Client
+
+# Set per-test: (status, body dict). The handler echoes captured request state back to the test.
+_STATE = {"status": 200, "body": {}, "last": {}}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):  # silence
+        pass
+
+    def _serve(self):
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b""
+        _STATE["last"] = {
+            "method": self.command,
+            "path": self.path,
+            "token": self.headers.get("X-Token"),
+            "body": json.loads(raw) if raw else None,
+        }
+        self.send_response(_STATE["status"])
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(_STATE["body"]).encode())
+
+    do_GET = _serve
+    do_POST = _serve
+
+
+class ClientTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), _Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        host, port = cls.server.server_address
+        cls.client = Client(f"http://{host}:{port}", "tok-123")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def test_create_payment(self):
+        _STATE["status"] = 201
+        _STATE["body"] = {"data": {
+            "id": "p1", "merchant_ref": "ref-1", "amount_rial": 50000,
+            "state": "CREATED", "created_at": "2026-01-01T00:00:00Z",
+            "redirect_url": "https://psp/pay/abc",
+        }}
+        res = self.client.create_payment("ref-1", 50000, "https://m/cb")
+        self.assertEqual(res.id, "p1")
+        self.assertEqual(res.redirect_url, "https://psp/pay/abc")
+        self.assertEqual(_STATE["last"]["token"], "tok-123")
+        self.assertEqual(_STATE["last"]["body"]["amount_rial"], 50000)
+
+    def test_verify(self):
+        _STATE["status"] = 200
+        _STATE["body"] = {"data": {
+            "id": "p1", "merchant_ref": "r", "amount_rial": 50000, "state": "VERIFIED",
+            "settled_amount_rial": 50000, "created_at": "x",
+        }}
+        p = self.client.verify("p1")
+        self.assertEqual(p.state, "VERIFIED")
+        self.assertEqual(p.settled_amount_rial, 50000)
+
+    def test_list_pagination(self):
+        _STATE["status"] = 200
+        _STATE["body"] = {
+            "data": [{"id": "p1", "merchant_ref": "", "amount_rial": 0, "state": "", "created_at": ""},
+                     {"id": "p2", "merchant_ref": "", "amount_rial": 0, "state": "", "created_at": ""}],
+            "meta": {"pagination": {"next_cursor": "cur2", "has_more": True, "limit": 2}},
+        }
+        page = self.client.list_payments(limit=2)
+        self.assertEqual(len(page.items), 2)
+        self.assertEqual(page.next_cursor, "cur2")
+        self.assertTrue(page.has_more)
+        self.assertIn("limit=2", _STATE["last"]["path"])
+
+    def test_error_maps_to_apierror(self):
+        _STATE["status"] = 422
+        _STATE["body"] = {"error": {"code": "PAYMENT_NOT_PAYABLE", "message": "payment is not payable"}}
+        with self.assertRaises(ApiError) as ctx:
+            self.client.verify("p1")
+        self.assertEqual(ctx.exception.code, "PAYMENT_NOT_PAYABLE")
+        self.assertEqual(ctx.exception.status, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()

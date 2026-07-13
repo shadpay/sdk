@@ -1,0 +1,206 @@
+"""ShadPay merchant API client (the /v1 surface).
+
+Thin, dependency-free wrapper over the standard response envelope and error codes. All amounts
+are integer Rial — never floats; convert to Toman for display in your own code.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Generic, Optional, TypeVar
+
+DEFAULT_TIMEOUT = 30.0
+
+# Stable error codes returned by the API (see docs/api-design.md).
+CODE_VALIDATION = "VALIDATION_ERROR"
+CODE_UNAUTHENTICATED = "UNAUTHENTICATED"
+CODE_IP_NOT_ALLOWED = "IP_NOT_ALLOWED"
+CODE_FORBIDDEN = "FORBIDDEN"
+CODE_NOT_FOUND = "NOT_FOUND"
+CODE_INVALID_STATE = "INVALID_STATE"
+CODE_DUPLICATE_REF = "DUPLICATE_REF"
+CODE_PAYMENT_NOT_PAYABLE = "PAYMENT_NOT_PAYABLE"
+CODE_RATE_LIMITED = "RATE_LIMITED"
+CODE_PSP_ERROR = "PSP_ERROR"
+CODE_INTERNAL = "INTERNAL_ERROR"
+
+T = TypeVar("T")
+
+
+class ApiError(Exception):
+    """A non-2xx response mapped to the standard error envelope."""
+
+    def __init__(self, code: str, message: str, status: int, details: Optional[list[dict]] = None):
+        super().__init__(f"shadpay: {message} ({code}, http {status})")
+        self.code = code
+        self.message = message
+        self.status = status
+        self.details = details or []
+
+
+@dataclass
+class Payment:
+    id: str
+    merchant_ref: str
+    amount_rial: int
+    state: str
+    created_at: str
+    settled_amount_rial: Optional[int] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Payment":
+        return cls(
+            id=d["id"],
+            merchant_ref=d.get("merchant_ref", ""),
+            amount_rial=d.get("amount_rial", 0),
+            state=d.get("state", ""),
+            created_at=d.get("created_at", ""),
+            settled_amount_rial=d.get("settled_amount_rial"),
+        )
+
+
+@dataclass
+class CreateResult(Payment):
+    redirect_url: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CreateResult":
+        p = Payment.from_dict(d)
+        return cls(**p.__dict__, redirect_url=d.get("redirect_url", ""))
+
+
+@dataclass
+class Balance:
+    settleable_rial: int
+    settled_rial: int
+    updated_at: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Balance":
+        return cls(d.get("settleable_rial", 0), d.get("settled_rial", 0), d.get("updated_at", ""))
+
+
+@dataclass
+class Settlement:
+    id: str
+    period_start: str
+    period_end: str
+    gross_rial: int
+    fee_rial: int
+    net_rial: int
+    status: str
+    created_at: str
+    reference: str = ""
+    settled_at: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Settlement":
+        return cls(
+            id=d["id"],
+            period_start=d.get("period_start", ""),
+            period_end=d.get("period_end", ""),
+            gross_rial=d.get("gross_rial", 0),
+            fee_rial=d.get("fee_rial", 0),
+            net_rial=d.get("net_rial", 0),
+            status=d.get("status", ""),
+            created_at=d.get("created_at", ""),
+            reference=d.get("reference", ""),
+            settled_at=d.get("settled_at"),
+        )
+
+
+@dataclass
+class Page(Generic[T]):
+    items: list[T] = field(default_factory=list)
+    next_cursor: Optional[str] = None
+    has_more: bool = False
+
+
+class Client:
+    """Client for one ShadPay environment authenticated with one merchant token."""
+
+    def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT):
+        self._base = base_url.rstrip("/")
+        self._token = token
+        self._timeout = timeout
+
+    def create_payment(self, merchant_ref: str, amount_rial: int, callback_url: str) -> CreateResult:
+        """Create a payment (idempotent on merchant_ref) and return the payer redirect URL."""
+        data = self._request("POST", "/v1/payments", {
+            "merchant_ref": merchant_ref,
+            "amount_rial": amount_rial,
+            "callback_url": callback_url,
+        })["data"]
+        return CreateResult.from_dict(data)
+
+    def get_payment(self, payment_id: str) -> Payment:
+        data = self._request("GET", f"/v1/payments/{urllib.parse.quote(payment_id)}")["data"]
+        return Payment.from_dict(data)
+
+    def verify(self, payment_id: str) -> Payment:
+        """Confirm a paid payment against the PSP and capture it. Idempotent."""
+        data = self._request("POST", f"/v1/payments/{urllib.parse.quote(payment_id)}/verify")["data"]
+        return Payment.from_dict(data)
+
+    def reverse(self, payment_id: str) -> Payment:
+        """Return the money to the payer before settlement. Idempotent."""
+        data = self._request("POST", f"/v1/payments/{urllib.parse.quote(payment_id)}/reverse")["data"]
+        return Payment.from_dict(data)
+
+    def list_payments(self, cursor: Optional[str] = None, limit: int = 0) -> Page[Payment]:
+        return self._list("/v1/payments", Payment.from_dict, cursor, limit)
+
+    def list_settlements(self, cursor: Optional[str] = None, limit: int = 0) -> Page[Settlement]:
+        return self._list("/v1/settlements", Settlement.from_dict, cursor, limit)
+
+    def balance(self) -> Balance:
+        return Balance.from_dict(self._request("GET", "/v1/balance")["data"])
+
+    def _list(self, path: str, parse, cursor: Optional[str], limit: int) -> Page:
+        params = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit and limit > 0:
+            params["limit"] = str(limit)
+        if params:
+            path = f"{path}?{urllib.parse.urlencode(params)}"
+        env = self._request("GET", path)
+        page: Page = Page(items=[parse(x) for x in (env.get("data") or [])])
+        pg = (env.get("meta") or {}).get("pagination") or {}
+        page.next_cursor = pg.get("next_cursor")
+        page.has_more = bool(pg.get("has_more"))
+        return page
+
+    def _request(self, method: str, path: str, body: Optional[dict] = None) -> dict:
+        headers = {"X-Token": self._token, "Accept": "application/json"}
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(self._base + path, data=payload, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            raw = exc.read()
+            env = _parse(raw)
+            err = (env or {}).get("error") or {"code": CODE_INTERNAL, "message": "request failed"}
+            raise ApiError(err.get("code", CODE_INTERNAL), err.get("message", ""), exc.code, err.get("details")) from None
+        env = _parse(raw) or {}
+        if env.get("error"):
+            err = env["error"]
+            raise ApiError(err.get("code", CODE_INTERNAL), err.get("message", ""), 200, err.get("details"))
+        return env
+
+
+def _parse(raw: bytes) -> Optional[dict[str, Any]]:
+    if not raw:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None

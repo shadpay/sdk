@@ -1,5 +1,6 @@
 stages:
   - verify
+  - publish
 
 # The verify jobs run each language's tests inside its toolchain container via the host docker
 # (shell executor, like the backend/frontend pipelines). Build artifacts written into the mounted
@@ -9,8 +10,9 @@ stages:
 variables:
   GIT_CLEAN_FLAGS: >-
     -ffdx
-    -e node/node_modules -e php/vendor -e dotnet/**/bin -e dotnet/**/obj
-    -e go/.gocache -e **/__pycache__ -e **/*.pyc
+    -e node/node_modules -e node/.npm -e node/dist -e php/vendor
+    -e dotnet/**/bin -e dotnet/**/obj -e dotnet/out
+    -e go/.gocache -e python/dist -e python/*.egg-info -e **/__pycache__ -e **/*.pyc
 
 .verify:
   stage: verify
@@ -42,7 +44,8 @@ node_sdk:
       docker run --rm -v "$CI_PROJECT_DIR/node":/src -w /src
       -e npm_config_cache="/src/.npm"
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/node:20-alpine sh -c "npm ci && npm run typecheck && npm test;
+      docker.arvancloud.ir/node:20-alpine sh -c "npm ci && npm run typecheck && npm test &&
+      npm audit --audit-level=high;
       ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
 
 python_sdk:
@@ -83,4 +86,46 @@ dotnet_sdk:
       docker run --rm -v "$CI_PROJECT_DIR/dotnet":/src -w /src
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet test ShadPay.Tests/ShadPay.Tests.csproj;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+# --- Publish (on a v* tag) --------------------------------------------------------------------
+# Bump the version in each package manifest, tag the repo `vX.Y.Z`, and push the tag. Node, Python
+# and .NET publish to their public registries (tokens come from protected CI variables). Go and
+# PHP need no publish step — Go modules are fetched from the tagged git repo via the module proxy,
+# and Packagist updates from the git tag — so tagging is enough for them.
+.publish:
+  stage: publish
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
+
+npm_publish:
+  extends: .publish
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/node":/src -w /src
+      -e NODE_AUTH_TOKEN="$NPM_TOKEN" -e npm_config_cache="/src/.npm"
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/node:20-alpine sh -c "printf '//registry.npmjs.org/:_authToken=%s\n' \"\$NODE_AUTH_TOKEN\" > ~/.npmrc &&
+      npm ci && npm run build && npm publish --access public;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+pypi_publish:
+  extends: .publish
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/python":/src -w /src
+      -e TWINE_USERNAME="__token__" -e TWINE_PASSWORD="$PYPI_TOKEN"
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/python:3.12 sh -c "pip install --quiet build twine &&
+      python -m build && twine upload dist/*;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+nuget_publish:
+  extends: .publish
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/dotnet":/src -w /src
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet pack ShadPay/ShadPay.csproj -c Release -o out &&
+      dotnet nuget push out/*.nupkg -k \"$NUGET_API_KEY\" -s https://api.nuget.org/v3/index.json --skip-duplicate;
       ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"

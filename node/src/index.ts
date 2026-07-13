@@ -1,0 +1,202 @@
+// ShadPay Node/TypeScript SDK — a thin client over the merchant API (/v1). All amounts are
+// integer Rial; convert to Toman for display in your own code.
+
+/** Stable error codes returned by the API (see docs/api-design.md). */
+export type ErrorCode =
+  | "VALIDATION_ERROR"
+  | "UNAUTHENTICATED"
+  | "IP_NOT_ALLOWED"
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "INVALID_STATE"
+  | "DUPLICATE_REF"
+  | "PAYMENT_NOT_PAYABLE"
+  | "RATE_LIMITED"
+  | "PSP_ERROR"
+  | "INTERNAL_ERROR";
+
+export type PaymentState =
+  | "CREATED"
+  | "PAID_UNVERIFIED"
+  | "VERIFIED"
+  | "REVERSED"
+  | "EXPIRED"
+  | "FAILED";
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+/** A non-2xx response mapped to the standard error envelope. */
+export class ApiError extends Error {
+  constructor(
+    public code: ErrorCode | string,
+    message: string,
+    public status: number,
+    public details?: FieldError[],
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export interface Payment {
+  id: string;
+  merchant_ref: string;
+  amount_rial: number;
+  state: PaymentState;
+  settled_amount_rial?: number;
+  created_at: string;
+}
+
+export interface CreateResult extends Payment {
+  redirect_url: string;
+}
+
+export interface Balance {
+  settleable_rial: number;
+  settled_rial: number;
+  updated_at?: string;
+}
+
+export interface Settlement {
+  id: string;
+  period_start: string;
+  period_end: string;
+  gross_rial: number;
+  fee_rial: number;
+  net_rial: number;
+  status: "pending" | "settled" | "failed";
+  reference?: string;
+  settled_at?: string;
+  created_at: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
+export interface CreateInput {
+  merchantRef: string;
+  amountRial: number;
+  callbackURL: string;
+}
+
+export interface ClientOptions {
+  /** Per-request timeout in milliseconds (default 30000). */
+  timeoutMs?: number;
+  /** Custom fetch implementation (defaults to global fetch). */
+  fetch?: typeof fetch;
+}
+
+interface Envelope<T> {
+  data?: T;
+  meta?: { pagination?: { next_cursor?: string; has_more?: boolean; limit?: number } };
+  error?: { code: string; message: string; details?: FieldError[] };
+}
+
+/** Client for one ShadPay environment authenticated with one merchant token. */
+export class ShadPayClient {
+  private readonly baseURL: string;
+  private readonly token: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(baseURL: string, token: string, opts: ClientOptions = {}) {
+    this.baseURL = baseURL.replace(/\/+$/, "");
+    this.token = token;
+    this.timeoutMs = opts.timeoutMs ?? 30000;
+    this.fetchImpl = opts.fetch ?? fetch;
+  }
+
+  /** Create a payment (idempotent on merchantRef) and get the payer redirect URL. */
+  createPayment(input: CreateInput): Promise<CreateResult> {
+    return this.request<CreateResult>("POST", "/v1/payments", {
+      merchant_ref: input.merchantRef,
+      amount_rial: input.amountRial,
+      callback_url: input.callbackURL,
+    });
+  }
+
+  getPayment(id: string): Promise<Payment> {
+    return this.request<Payment>("GET", `/v1/payments/${encodeURIComponent(id)}`);
+  }
+
+  /** Confirm a paid payment against the PSP and capture it. Idempotent. */
+  verify(id: string): Promise<Payment> {
+    return this.request<Payment>("POST", `/v1/payments/${encodeURIComponent(id)}/verify`);
+  }
+
+  /** Return the money to the payer before settlement. Idempotent. */
+  reverse(id: string): Promise<Payment> {
+    return this.request<Payment>("POST", `/v1/payments/${encodeURIComponent(id)}/reverse`);
+  }
+
+  listPayments(cursor?: string, limit?: number): Promise<Page<Payment>> {
+    return this.list<Payment>("/v1/payments", cursor, limit);
+  }
+
+  listSettlements(cursor?: string, limit?: number): Promise<Page<Settlement>> {
+    return this.list<Settlement>("/v1/settlements", cursor, limit);
+  }
+
+  balance(): Promise<Balance> {
+    return this.request<Balance>("GET", "/v1/balance");
+  }
+
+  private async list<T>(path: string, cursor?: string, limit?: number): Promise<Page<T>> {
+    const qs = new URLSearchParams();
+    if (cursor) qs.set("cursor", cursor);
+    if (limit && limit > 0) qs.set("limit", String(limit));
+    const q = qs.toString();
+    const env = await this.raw<T[]>("GET", q ? `${path}?${q}` : path);
+    return {
+      items: env.data ?? [],
+      nextCursor: env.meta?.pagination?.next_cursor,
+      hasMore: env.meta?.pagination?.has_more ?? false,
+    };
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const env = await this.raw<T>(method, path, body);
+    return env.data as T;
+  }
+
+  private async raw<T>(method: string, path: string, body?: unknown): Promise<Envelope<T>> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseURL}${path}`, {
+        method,
+        headers: {
+          "X-Token": this.token,
+          Accept: "application/json",
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const text = await res.text();
+    let env: Envelope<T> = {};
+    if (text) {
+      try {
+        env = JSON.parse(text) as Envelope<T>;
+      } catch {
+        if (res.ok) throw new ApiError("INTERNAL_ERROR", "invalid JSON response", res.status);
+      }
+    }
+    if (!res.ok || env.error) {
+      const e = env.error ?? { code: "INTERNAL_ERROR", message: "request failed" };
+      throw new ApiError(e.code, e.message, res.status, e.details);
+    }
+    return env;
+  }
+}

@@ -1,0 +1,86 @@
+stages:
+  - verify
+
+# The verify jobs run each language's tests inside its toolchain container via the host docker
+# (shell executor, like the backend/frontend pipelines). Build artifacts written into the mounted
+# subdir (node_modules, vendor, bin/obj, __pycache__) are excluded from `git clean` and chowned
+# back to the runner user so a root-owned file can't fail the next checkout on the persistent
+# runner. Each language job runs only when its own directory changes.
+variables:
+  GIT_CLEAN_FLAGS: >-
+    -ffdx
+    -e node/node_modules -e php/vendor -e dotnet/**/bin -e dotnet/**/obj
+    -e go/.gocache -e **/__pycache__ -e **/*.pyc
+
+.verify:
+  stage: verify
+  variables:
+    HOST_UID_GID: ""
+
+go_sdk:
+  extends: .verify
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - go/**/*
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/go":/src -w /src
+      -e GOPROXY="https://goproxy.cn,direct" -e GOTOOLCHAIN="go1.25.12"
+      -e GOCACHE="/src/.gocache" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/golang:1.25-alpine sh -c "go vet ./... && go test ./...;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+node_sdk:
+  extends: .verify
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - node/**/*
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/node":/src -w /src
+      -e npm_config_cache="/src/.npm"
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/node:20-alpine sh -c "npm ci && npm run typecheck && npm test;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+python_sdk:
+  extends: .verify
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - python/**/*
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/python":/src -w /src
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/python:3.12-alpine sh -c "python -m unittest discover -s tests -v;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+php_sdk:
+  extends: .verify
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - php/**/*
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/php":/src -w /src
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      docker.arvancloud.ir/composer:2 sh -c "composer install --no-interaction --no-progress &&
+      vendor/bin/phpunit;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+
+dotnet_sdk:
+  extends: .verify
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - dotnet/**/*
+  script:
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR/dotnet":/src -w /src
+      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+      mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet test ShadPay.Tests/ShadPay.Tests.csproj;
+      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"

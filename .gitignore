@@ -1,0 +1,30 @@
+# --- Local, never committed (see ../CLAUDE.md) ---
+CLAUDE.md
+README-LOCAL.md
+.env
+.env.*
+!.env.example
+
+# --- Per-language build/deps ---
+# PHP
+php/vendor/
+php/composer.lock
+# Node
+node/node_modules/
+node/dist/
+# Python
+python/.venv/
+python/dist/
+python/*.egg-info/
+__pycache__/
+*.pyc
+# .NET
+dotnet/bin/
+dotnet/obj/
+# Go
+go/bin/
+
+# --- Editor / OS ---
+.idea/
+.vscode/
+.DS_Store

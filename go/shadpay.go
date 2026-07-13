@@ -1,0 +1,328 @@
+// Package shadpay is the Go client for the ShadPay merchant API (the /v1 surface). It is a thin,
+// idiomatic wrapper over the standard response envelope and error codes. All amounts are integer
+// Rial — never floats; convert to Toman for display in your own code.
+package shadpay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DefaultTimeout bounds each request when the caller does not set one.
+const DefaultTimeout = 30 * time.Second
+
+// Error codes returned by the API (see docs/api-design.md). Compare an *APIError's Code against
+// these to branch on failure kinds.
+const (
+	CodeValidation        = "VALIDATION_ERROR"
+	CodeUnauthenticated   = "UNAUTHENTICATED"
+	CodeIPNotAllowed      = "IP_NOT_ALLOWED"
+	CodeForbidden         = "FORBIDDEN"
+	CodeNotFound          = "NOT_FOUND"
+	CodeInvalidState      = "INVALID_STATE"
+	CodeDuplicateRef      = "DUPLICATE_REF"
+	CodePaymentNotPayable = "PAYMENT_NOT_PAYABLE"
+	CodeRateLimited       = "RATE_LIMITED"
+	CodePSPError          = "PSP_ERROR"
+	CodeInternal          = "INTERNAL_ERROR"
+)
+
+// FieldError is one field-level validation error.
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+// APIError is a non-2xx response mapped to the standard error envelope.
+type APIError struct {
+	Status  int          // HTTP status code
+	Code    string       // stable error code (see the Code* constants)
+	Message string       // human-readable message
+	Details []FieldError // field-level details for validation errors
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("shadpay: %s (%s, http %d)", e.Message, e.Code, e.Status)
+}
+
+// Payment is a transaction in the merchant's own view. Amounts are integer Rial.
+type Payment struct {
+	ID                string `json:"id"`
+	MerchantRef       string `json:"merchant_ref"`
+	AmountRial        int64  `json:"amount_rial"`
+	State             string `json:"state"`
+	SettledAmountRial *int64 `json:"settled_amount_rial,omitempty"`
+	CreatedAt         string `json:"created_at"`
+}
+
+// CreateResult is a created (or idempotently-returned existing) payment plus the payer redirect.
+type CreateResult struct {
+	Payment
+	RedirectURL string `json:"redirect_url"`
+}
+
+// Balance is the merchant's settleable and settled balances (integer Rial).
+type Balance struct {
+	SettleableRial int64  `json:"settleable_rial"`
+	SettledRial    int64  `json:"settled_rial"`
+	UpdatedAt      string `json:"updated_at,omitempty"`
+}
+
+// Settlement is one settlement record and its status.
+type Settlement struct {
+	ID          string  `json:"id"`
+	PeriodStart string  `json:"period_start"`
+	PeriodEnd   string  `json:"period_end"`
+	GrossRial   int64   `json:"gross_rial"`
+	FeeRial     int64   `json:"fee_rial"`
+	NetRial     int64   `json:"net_rial"`
+	Status      string  `json:"status"`
+	Reference   string  `json:"reference,omitempty"`
+	SettledAt   *string `json:"settled_at,omitempty"`
+	CreatedAt   string  `json:"created_at"`
+}
+
+// Page is a keyset-paginated slice. Pass NextCursor to the next call while HasMore is true.
+type Page[T any] struct {
+	Items      []T
+	NextCursor string
+	HasMore    bool
+}
+
+// CreateInput is the payload for CreatePayment. MerchantRef is the client-side idempotency key:
+// repeating it returns the existing payment instead of charging again.
+type CreateInput struct {
+	MerchantRef string
+	AmountRial  int64
+	CallbackURL string
+}
+
+// Client talks to one ShadPay environment with one merchant token.
+type Client struct {
+	baseURL string
+	token   string
+	http    *http.Client
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithHTTPClient sets a custom http.Client (e.g. to tune transport or timeout).
+func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
+
+// WithTimeout sets the per-request timeout (ignored if WithHTTPClient is also used).
+func WithTimeout(d time.Duration) Option {
+	return func(c *Client) { c.http = &http.Client{Timeout: d} }
+}
+
+// New builds a client. baseURL is the API root (e.g. "https://api.shadpay.ir"); token is the
+// merchant's static API token (sent as X-Token). The merchant's server must also be on the
+// IP allowlist — enforced server-side.
+func New(baseURL, token string, opts ...Option) *Client {
+	c := &Client{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		token:   token,
+		http:    &http.Client{Timeout: DefaultTimeout},
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
+
+// CreatePayment creates a payment and returns the payer redirect URL. It is idempotent on
+// MerchantRef.
+func (c *Client) CreatePayment(ctx context.Context, in CreateInput) (*CreateResult, error) {
+	body := map[string]any{
+		"merchant_ref": in.MerchantRef,
+		"amount_rial":  in.AmountRial,
+		"callback_url": in.CallbackURL,
+	}
+	var out CreateResult
+	if err := c.do(ctx, http.MethodPost, "/v1/payments", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetPayment fetches a payment by id.
+func (c *Client) GetPayment(ctx context.Context, id string) (*Payment, error) {
+	var out Payment
+	if err := c.do(ctx, http.MethodGet, "/v1/payments/"+url.PathEscape(id), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Verify confirms a paid payment against the PSP and captures it. It is idempotent: a
+// already-verified payment returns its stored result.
+func (c *Client) Verify(ctx context.Context, id string) (*Payment, error) {
+	return c.mutate(ctx, id, "verify")
+}
+
+// Reverse returns the money to the payer before settlement. It is idempotent.
+func (c *Client) Reverse(ctx context.Context, id string) (*Payment, error) {
+	return c.mutate(ctx, id, "reverse")
+}
+
+func (c *Client) mutate(ctx context.Context, id, action string) (*Payment, error) {
+	var out Payment
+	path := "/v1/payments/" + url.PathEscape(id) + "/" + action
+	if err := c.do(ctx, http.MethodPost, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListPayments returns a page of the merchant's payments, newest first. cursor is empty for the
+// first page; limit 0 uses the server default.
+func (c *Client) ListPayments(ctx context.Context, cursor string, limit int) (*Page[Payment], error) {
+	return listPage[Payment](ctx, c, "/v1/payments", cursor, limit)
+}
+
+// ListSettlements returns a page of the merchant's settlements.
+func (c *Client) ListSettlements(ctx context.Context, cursor string, limit int) (*Page[Settlement], error) {
+	return listPage[Settlement](ctx, c, "/v1/settlements", cursor, limit)
+}
+
+// Balance returns the merchant's current balances.
+func (c *Client) Balance(ctx context.Context) (*Balance, error) {
+	var out Balance
+	if err := c.do(ctx, http.MethodGet, "/v1/balance", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// envelope shapes for decoding.
+type dataEnvelope struct {
+	Data  json.RawMessage `json:"data"`
+	Meta  *meta           `json:"meta"`
+	Error *apiErrorBody   `json:"error"`
+}
+
+type meta struct {
+	Pagination *pagination `json:"pagination"`
+}
+
+type pagination struct {
+	NextCursor string `json:"next_cursor"`
+	HasMore    bool   `json:"has_more"`
+	Limit      int    `json:"limit"`
+}
+
+type apiErrorBody struct {
+	Code    string       `json:"code"`
+	Message string       `json:"message"`
+	Details []FieldError `json:"details"`
+}
+
+func listPage[T any](ctx context.Context, c *Client, path, cursor string, limit int) (*Page[T], error) {
+	q := url.Values{}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if e := q.Encode(); e != "" {
+		path += "?" + e
+	}
+	env, err := c.raw(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	page := &Page[T]{}
+	if len(env.Data) > 0 {
+		if err := json.Unmarshal(env.Data, &page.Items); err != nil {
+			return nil, err
+		}
+	}
+	if env.Meta != nil && env.Meta.Pagination != nil {
+		page.NextCursor = env.Meta.Pagination.NextCursor
+		page.HasMore = env.Meta.Pagination.HasMore
+	}
+	return page, nil
+}
+
+// do performs a request and unmarshals the single-resource "data" into out.
+func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	env, err := c.raw(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	if out == nil || len(env.Data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(env.Data, out)
+}
+
+// raw performs a request and returns the decoded envelope, mapping a non-2xx / error body to an
+// *APIError.
+func (c *Client) raw(ctx context.Context, method, path string, body any) (*dataEnvelope, error) {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Token", c.token)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+
+	var env dataEnvelope
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &env); err != nil {
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return nil, fmt.Errorf("shadpay: decode response: %w", err)
+			}
+			// Non-2xx with an unparseable body: still surface a typed error.
+			return nil, &APIError{Status: resp.StatusCode, Code: CodeInternal, Message: strings.TrimSpace(string(raw))}
+		}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || env.Error != nil {
+		e := &APIError{Status: resp.StatusCode, Code: CodeInternal, Message: "request failed"}
+		if env.Error != nil {
+			e.Code, e.Message, e.Details = env.Error.Code, env.Error.Message, env.Error.Details
+		}
+		return nil, e
+	}
+	return &env, nil
+}
+
+// AsAPIError returns the *APIError in err's chain, if any.
+func AsAPIError(err error) (*APIError, bool) {
+	var e *APIError
+	if errors.As(err, &e) {
+		return e, true
+	}
+	return nil, false
+}

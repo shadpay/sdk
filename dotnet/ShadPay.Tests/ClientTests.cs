@@ -102,4 +102,57 @@ public class ClientTests
         Assert.Equal("PAYMENT_NOT_PAYABLE", ex.Code);
         Assert.Equal(422, ex.Status);
     }
+
+    // Retrying is safe on every operation this client exposes, so the client does it rather than
+    // leaving every integrator to write the loop against a contract they have to infer.
+    [Fact]
+    public async Task TransientFailureIsRetriedAndAConflictIsNot()
+    {
+        var calls = 0;
+        var handler = new ScriptedHandler(_ =>
+        {
+            calls++;
+            return calls < 3
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("{\"error\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"later\"}}"),
+                }
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"data\":{\"id\":\"p1\",\"state\":\"VERIFIED\"}}"),
+                };
+        });
+
+        var client = new ShadPayClient("https://x", "t", new HttpClient(handler)) { Retries = 3 };
+        var payment = await client.VerifyAsync("p1");
+
+        Assert.Equal("VERIFIED", payment.State);
+        Assert.Equal(3, calls);
+
+        calls = 0;
+        var conflicting = new ScriptedHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent("{\"error\":{\"code\":\"INVALID_STATE\",\"message\":\"no\"}}"),
+            };
+        });
+        var strict = new ShadPayClient("https://x", "t", new HttpClient(conflicting)) { Retries = 3 };
+
+        await Assert.ThrowsAsync<ApiException>(() => strict.VerifyAsync("p1"));
+        Assert.Equal(1, calls);
+    }
+
+    // ScriptedHandler answers each request from a function, so a test can vary the response per
+    // call — which is the whole point when what is under test is what happens on the second one.
+    private sealed class ScriptedHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
+
+        public ScriptedHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) => _respond = respond;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromResult(_respond(request));
+    }
 }

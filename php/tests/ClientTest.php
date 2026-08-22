@@ -79,4 +79,38 @@ final class ClientTest extends TestCase
             $this->assertSame(422, $e->status);
         }
     }
+
+    /**
+     * A 429 is retried after the delay the server named, not after this client's own guess.
+     *
+     * The delay itself is not waited out here — that would make the suite sleep — what is
+     * asserted is that the header reached the error, which is what the retry loop reads.
+     */
+    public function testRetryAfterReachesTheError(): void
+    {
+        $calls = 0;
+        $transport = function () use (&$calls): array {
+            $calls++;
+            return [429, json_encode(['error' => ['code' => 'RATE_LIMITED', 'message' => 'slow down']]), ['Retry-After' => '1']];
+        };
+        // No retries, so the first error is the one raised and the suite does not sleep.
+        $client = new Client('https://api.test', 'tok', 30, $transport, 0);
+
+        try {
+            $client->balance();
+            self::fail('expected an ApiError');
+        } catch (ApiError $e) {
+            self::assertSame(429, $e->status);
+            self::assertSame(1, $e->retryAfterSeconds);
+        }
+        self::assertSame(1, $calls, 'a client with no retries must attempt once');
+    }
+
+    /** A transport written against the older two-element shape still works; it just has no hint. */
+    public function testATransportWithoutHeadersStillWorks(): void
+    {
+        $transport = fn (): array => [200, json_encode(['data' => ['settleable_rial' => 5]])];
+        $balance = (new Client('https://api.test', 'tok', 30, $transport))->balance();
+        self::assertSame(5, $balance['settleable_rial']);
+    }
 }

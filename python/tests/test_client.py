@@ -1,8 +1,11 @@
 """Tests against a local stub HTTP server (dependency-free)."""
 
+import io
 import json
 import threading
 import unittest
+import urllib.error
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from shadpay import ApiError, Client
@@ -93,3 +96,38 @@ class ClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryTest(unittest.TestCase):
+    """Retrying is safe on every operation this client exposes, so the client does it."""
+
+    def test_transient_failure_is_retried(self):
+        calls = {"n": 0}
+
+        def handler(req):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise urllib.error.HTTPError(req.full_url, 503, "later", {}, io.BytesIO(
+                    b'{"error":{"code":"INTERNAL_ERROR","message":"later"}}'))
+            return io.BytesIO(b'{"data":{"id":"p1","state":"VERIFIED"}}')
+
+        with mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout=None: handler(req)):
+            with mock.patch("time.sleep"):
+                payment = Client("https://x", "t", retries=3).verify("p1")
+
+        self.assertEqual(payment.state, "VERIFIED")
+        self.assertEqual(calls["n"], 3)
+
+    def test_a_conflict_is_not_retried(self):
+        calls = {"n": 0}
+
+        def handler(req):
+            calls["n"] += 1
+            raise urllib.error.HTTPError(req.full_url, 409, "no", {}, io.BytesIO(
+                b'{"error":{"code":"INVALID_STATE","message":"already reversed"}}'))
+
+        with mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout=None: handler(req)):
+            with self.assertRaises(ApiError):
+                Client("https://x", "t", retries=3).verify("p1")
+
+        self.assertEqual(calls["n"], 1, "a 409 means the same thing however many times it is sent")

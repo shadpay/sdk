@@ -63,3 +63,33 @@ describe("ShadPayClient", () => {
     } satisfies Partial<ApiError>);
   });
 });
+
+it("retries a transient failure and gives up on a conflict", async () => {
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1;
+    if (calls < 3) {
+      return new Response(JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "later" } }), {
+        status: 503,
+      });
+    }
+    return new Response(JSON.stringify({ data: { id: "p1", state: "VERIFIED" } }), { status: 200 });
+  };
+
+  const client = new ShadPayClient("https://x", "t", { fetch: fetchImpl, retries: 3 });
+  const payment = await client.verify("p1");
+  expect(payment.state).toBe("VERIFIED");
+  expect(calls).toBe(3);
+
+  // A 409 means the same thing however many times it is sent.
+  calls = 0;
+  const conflicting: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ error: { code: "INVALID_STATE", message: "no" } }), {
+      status: 409,
+    });
+  };
+  const strict = new ShadPayClient("https://x", "t", { fetch: conflicting, retries: 3 });
+  await expect(strict.verify("p1")).rejects.toThrow();
+  expect(calls).toBe(1);
+});

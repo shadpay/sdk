@@ -3,9 +3,13 @@ package shadpay
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCreatePayment_SendsTokenAndParsesRedirect(t *testing.T) {
@@ -80,5 +84,152 @@ func TestError_MappedToAPIError(t *testing.T) {
 	}
 	if apiErr.Code != CodePaymentNotPayable || apiErr.Status != 422 {
 		t.Fatalf("unexpected api error: %+v", apiErr)
+	}
+}
+
+// The ledger is listed in docs/api-design.md as part of the contract these clients wrap, and no
+// client implemented it.
+func TestListLedger_Pagination(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ledger" {
+			t.Errorf("path = %s, want /v1/ledger", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"e1","entry_type":"capture","amount_rial":500000,"created_at":"2026-01-01T00:00:00Z"}],`+
+			`"meta":{"pagination":{"next_cursor":"c2","has_more":true,"limit":1}}}`)
+	}))
+	defer srv.Close()
+
+	page, err := New(srv.URL, "tok").ListLedger(context.Background(), "", 1)
+	if err != nil {
+		t.Fatalf("ListLedger: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].AmountRial != 500000 {
+		t.Fatalf("items = %+v", page.Items)
+	}
+	if page.NextCursor != "c2" || !page.HasMore {
+		t.Fatalf("pagination = %q %v", page.NextCursor, page.HasMore)
+	}
+}
+
+// Reverse is a money-moving call and had no test at all. The code specific to it — the one a
+// merchant cannot predict, because ShadPay hides which PSP carried a payment — must reach the
+// caller as a typed error.
+func TestReverse_MapsReverseNotSupported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"code":"REVERSE_NOT_SUPPORTED","message":"this PSP has no reverse before verify"}}`)
+	}))
+	defer srv.Close()
+
+	_, err := New(srv.URL, "tok").Reverse(context.Background(), "p1")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *APIError", err)
+	}
+	if apiErr.Code != CodeReverseNotSupported {
+		t.Fatalf("code = %q, want %q", apiErr.Code, CodeReverseNotSupported)
+	}
+}
+
+// Every request identifies the client, so a deployment can tell which versions are in the field.
+func TestRequestsCarryAUserAgent(t *testing.T) {
+	var agent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent = r.Header.Get("User-Agent")
+		_, _ = io.WriteString(w, `{"data":{"settleable_rial":0,"settled_rial":0}}`)
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "tok").Balance(context.Background()); err != nil {
+		t.Fatalf("Balance: %v", err)
+	}
+	if !strings.HasPrefix(agent, "shadpay-go/") {
+		t.Fatalf("User-Agent = %q, want it to name this client", agent)
+	}
+}
+
+// A 503 is transient and every operation this client exposes is idempotent, so it is retried
+// rather than handed to the caller. Without this every integrator writes the loop themselves
+// against a contract they have to infer.
+func TestATransientFailureIsRetried(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"code":"INTERNAL_ERROR","message":"try later"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"id":"p1","state":"VERIFIED"}}`)
+	}))
+	defer srv.Close()
+
+	p, err := New(srv.URL, "tok", WithRetries(3)).Verify(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if p.State != "VERIFIED" || calls != 3 {
+		t.Fatalf("state = %q after %d calls, want VERIFIED after 3", p.State, calls)
+	}
+}
+
+// A 409 means the same thing however many times it is sent. Retrying it wastes everyone's time
+// and hides the real answer.
+func TestAConflictIsNotRetried(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"code":"INVALID_STATE","message":"already reversed"}}`)
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "tok", WithRetries(3)).Verify(context.Background(), "p1"); err == nil {
+		t.Fatal("expected the conflict to be returned")
+	}
+	if calls != 1 {
+		t.Fatalf("a 409 was attempted %d times, want 1", calls)
+	}
+}
+
+// The server says how long to wait; the client listens.
+func TestRetryAfterIsHonoured(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":"RATE_LIMITED","message":"slow down"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"id":"p1","state":"VERIFIED"}}`)
+	}))
+	defer srv.Close()
+
+	started := time.Now()
+	if _, err := New(srv.URL, "tok", WithRetries(1)).Verify(context.Background(), "p1"); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if waited := time.Since(started); waited < time.Second {
+		t.Fatalf("waited %s before retrying a 429 that asked for 1s", waited)
+	}
+}
+
+// Retrying is opt-out, and opting out must actually stop it.
+func TestRetriesCanBeDisabled(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"code":"INTERNAL_ERROR","message":"down"}}`)
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "tok", WithRetries(0)).Balance(context.Background()); err == nil {
+		t.Fatal("expected the error")
+	}
+	if calls != 1 {
+		t.Fatalf("made %d attempts with retries disabled, want 1", calls)
 	}
 }

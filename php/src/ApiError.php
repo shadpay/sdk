@@ -21,12 +21,17 @@ final class ApiError extends \RuntimeException
      */
     public $code;
 
-    /** @param array<int,array{field:string,message:string}> $details */
+    /**
+     * @param array<int,array{field:string,message:string}> $details
+     * @param int $retryAfterSeconds What the server asked for on a 429, in seconds. Zero when it
+     *        sent nothing — the client then falls back to its own backoff.
+     */
     public function __construct(
         string $code,
         string $message,
         public readonly int $status,
-        public readonly array $details = []
+        public readonly array $details = [],
+        public readonly int $retryAfterSeconds = 0
     ) {
         parent::__construct(sprintf('shadpay: %s (%s, http %d)', $message, $code, $status));
         $this->code = $code;

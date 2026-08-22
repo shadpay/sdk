@@ -17,6 +17,14 @@ from typing import Any, Generic, Optional, TypeVar
 
 DEFAULT_TIMEOUT = 30.0
 
+#: Sent as the User-Agent. Without it every SDK request is indistinguishable from curl
+#: server-side, so nobody can tell which clients merchants run or warn a version with a bug.
+VERSION = "0.1.0"
+
+#: Extra attempts a transient failure gets. Zero disables retrying.
+DEFAULT_RETRIES = 2
+_USER_AGENT = f"shadpay-python/{VERSION}"
+
 # Stable error codes returned by the API (see docs/api-design.md).
 CODE_VALIDATION = "VALIDATION_ERROR"
 CODE_UNAUTHENTICATED = "UNAUTHENTICATED"
@@ -42,12 +50,21 @@ T = TypeVar("T")
 class ApiError(Exception):
     """A non-2xx response mapped to the standard error envelope."""
 
-    def __init__(self, code: str, message: str, status: int, details: Optional[list[dict]] = None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status: int,
+        details: Optional[list[dict]] = None,
+        retry_after: float = 0.0,
+    ):
         super().__init__(f"shadpay: {message} ({code}, http {status})")
         self.code = code
         self.message = message
         self.status = status
         self.details = details or []
+        #: What the server asked for on a 429, in seconds. Zero when it sent nothing.
+        self.retry_after = retry_after
 
 
 @dataclass
@@ -157,10 +174,17 @@ class Page(Generic[T]):
 class Client:
     """Client for one ShadPay environment authenticated with one merchant token."""
 
-    def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT):
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        timeout: float = DEFAULT_TIMEOUT,
+        retries: int = DEFAULT_RETRIES,
+    ):
         self._base = base_url.rstrip("/")
         self._token = token
         self._timeout = timeout
+        self._retries = max(0, retries)
 
     def create_payment(self, merchant_ref: str, amount_rial: int, callback_url: str) -> CreateResult:
         """Create a payment (idempotent on merchant_ref) and return the payer redirect URL."""
@@ -217,7 +241,31 @@ class Client:
         return page
 
     def _request(self, method: str, path: str, body: Optional[dict] = None) -> dict:
-        headers = {"X-Token": self._token, "Accept": "application/json"}
+        """Send the request, retrying a transient failure.
+
+        Retrying is safe on every operation this client exposes, and that is a property of the
+        API rather than a hope: create is idempotent on merchant_ref, verify and reverse are
+        idempotent by state machine and row lock, and reads are reads. Without this every
+        integrator writes the loop themselves against a contract they have to infer.
+        """
+        attempt = 0
+        while True:
+            try:
+                return self._attempt(method, path, body)
+            except ApiError as exc:
+                if attempt >= self._retries or not _retryable_status(exc.status):
+                    raise
+                delay = exc.retry_after or _backoff(attempt)
+            except urllib.error.URLError:
+                # The request may not have arrived at all; every operation here is idempotent.
+                if attempt >= self._retries:
+                    raise
+                delay = _backoff(attempt)
+            time.sleep(delay)
+            attempt += 1
+
+    def _attempt(self, method: str, path: str, body: Optional[dict] = None) -> dict:
+        headers = {"X-Token": self._token, "Accept": "application/json", "User-Agent": _USER_AGENT}
         payload = None
         if body is not None:
             payload = json.dumps(body).encode("utf-8")
@@ -230,12 +278,40 @@ class Client:
             raw = exc.read()
             env = _parse(raw)
             err = (env or {}).get("error") or {"code": CODE_INTERNAL, "message": "request failed"}
-            raise ApiError(err.get("code", CODE_INTERNAL), err.get("message", ""), exc.code, err.get("details")) from None
+            retry_after = 0.0
+            try:
+                secs = int((exc.headers or {}).get("Retry-After", "0"))
+                retry_after = float(secs) if secs > 0 else 0.0
+            except (TypeError, ValueError):
+                retry_after = 0.0
+            raise ApiError(
+                err.get("code", CODE_INTERNAL), err.get("message", ""), exc.code,
+                err.get("details"), retry_after,
+            ) from None
         env = _parse(raw) or {}
         if env.get("error"):
             err = env["error"]
             raise ApiError(err.get("code", CODE_INTERNAL), err.get("message", ""), 200, err.get("details"))
         return env
+
+
+def _retryable_status(status: int) -> bool:
+    """Only 429, 502, 503 and 504.
+
+    Every other 4xx means the same thing however many times it is sent, and retrying it wastes
+    the caller's time and ours.
+    """
+    return status in (429, 502, 503, 504)
+
+
+def _backoff(attempt: int) -> float:
+    """250ms, 500ms, 1s… capped, with jitter.
+
+    A fixed-delay loop from every integrator at once is how a struggling service is kept
+    struggling.
+    """
+    base = min(0.25 * (2 ** attempt), 4.0)
+    return base + random.uniform(0, base / 2)
 
 
 def _parse(raw: bytes) -> Optional[dict[str, Any]]:

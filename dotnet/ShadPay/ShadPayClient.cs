@@ -40,6 +40,9 @@ public sealed class ApiException : Exception
     public int Status { get; }
     public IReadOnlyList<FieldError> Details { get; }
 
+    /// <summary>What the server asked for on a 429. Null when it sent nothing.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
     public ApiException(string code, string message, int status, IReadOnlyList<FieldError>? details = null)
         : base($"shadpay: {message} ({code}, http {status})")
     {
@@ -112,6 +115,18 @@ public sealed class ShadPayClient
     /// <param name="baseUrl">API root, e.g. "https://api.shadpay.ir".</param>
     /// <param name="token">Merchant static API token (sent as X-Token).</param>
     /// <param name="httpClient">Optional HttpClient (inject a handler to test or tune transport).</param>
+    /// <summary>This client's version, sent as the User-Agent.</summary>
+    public const string Version = "0.1.0";
+
+    /// <summary>
+    /// Extra attempts a transient failure gets. Zero disables retrying.
+    ///
+    /// Retrying is safe on every operation this client exposes, and that is a property of the
+    /// API rather than a hope: create is idempotent on merchantRef, verify and reverse are
+    /// idempotent by state machine and row lock, and reads are reads.
+    /// </summary>
+    public int Retries { get; init; } = 2;
+
     public ShadPayClient(string baseUrl, string token, HttpClient? httpClient = null)
     {
         _baseUrl = baseUrl.TrimEnd('/');
@@ -180,9 +195,46 @@ public sealed class ShadPayClient
 
     private async Task<Envelope> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await AttemptAsync(method, path, body, ct).ConfigureAwait(false);
+            }
+            catch (ApiException e) when (attempt < Retries && IsRetryable(e.Status))
+            {
+                await Task.Delay(Backoff(attempt, e), ct).ConfigureAwait(false);
+            }
+            catch (HttpRequestException) when (attempt < Retries)
+            {
+                // The request may not have arrived at all; every operation here is idempotent.
+                await Task.Delay(Backoff(attempt, null), ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Only 429, 502, 503 and 504. Every other 4xx means the same thing however many times it is
+    /// sent, and retrying it wastes the caller's time and ours.
+    /// </summary>
+    private static bool IsRetryable(int status) => status is 429 or 502 or 503 or 504;
+
+    /// <summary>250ms, 500ms, 1s… capped, with jitter, or whatever Retry-After asked for.</summary>
+    private static TimeSpan Backoff(int attempt, ApiException? e)
+    {
+        if (e?.RetryAfter is { } wait && wait > TimeSpan.Zero) return wait;
+        var baseMs = Math.Min(250 * Math.Pow(2, attempt), 4000);
+        return TimeSpan.FromMilliseconds(baseMs + Random.Shared.Next((int)(baseMs / 2) + 1));
+    }
+
+    private async Task<Envelope> AttemptAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    {
         using var req = new HttpRequestMessage(method, _baseUrl + path);
         req.Headers.TryAddWithoutValidation("X-Token", _token);
         req.Headers.TryAddWithoutValidation("Accept", "application/json");
+        // Without this every SDK request is indistinguishable from curl server-side, so nobody
+        // can tell which clients merchants run or warn a version with a known bug.
+        req.Headers.TryAddWithoutValidation("User-Agent", "shadpay-dotnet/" + Version);
         if (body is not null)
         {
             req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -205,7 +257,10 @@ public sealed class ShadPayClient
         {
             var err = env.Error;
             throw new ApiException(err?.Code ?? ErrorCodes.Internal, err?.Message ?? "request failed",
-                (int)resp.StatusCode, err?.Details);
+                (int)resp.StatusCode, err?.Details)
+            {
+                RetryAfter = resp.Headers.RetryAfter?.Delta,
+            };
         }
         return env;
     }

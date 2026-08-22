@@ -45,10 +45,40 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public details?: FieldError[],
+    /** What the server asked for on a 429, in milliseconds. Zero when it sent nothing. */
+    public retryAfterMs = 0,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Only 429, 502, 503, 504 and transport failures are retried. Every other 4xx means the same
+ * thing however many times it is sent, and retrying it wastes the caller's time and ours.
+ */
+function isRetryable(err: unknown): boolean {
+  if (!(err instanceof ApiError)) {
+    // A transport failure: the request may not have arrived at all. Every operation this client
+    // exposes is idempotent, which is what makes re-sending safe.
+    return true;
+  }
+  return [429, 502, 503, 504].includes(err.status);
+}
+
+/** Reads the server's Retry-After header, in the seconds form the API sends. */
+function retryAfterMs(res: Response): number {
+  const secs = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
+  return Number.isFinite(secs) && secs > 0 ? secs * 1000 : 0;
+}
+
+/** 250ms, 500ms, 1s… with jitter, or whatever Retry-After asked for. */
+function backoffMs(attempt: number, err: unknown): number {
+  if (err instanceof ApiError && err.retryAfterMs > 0) return err.retryAfterMs;
+  const base = Math.min(250 * 2 ** attempt, 4000);
+  return base + Math.floor(Math.random() * (base / 2 + 1));
 }
 
 export interface Payment {
@@ -109,6 +139,14 @@ export interface CreateInput {
 export interface ClientOptions {
   /** Per-request timeout in milliseconds (default 30000). */
   timeoutMs?: number;
+  /**
+   * Extra attempts a transient failure gets (default 2). Zero disables retrying.
+   *
+   * Retrying is safe on every operation this client exposes, and that is a property of the API
+   * rather than a hope: create is idempotent on merchant_ref, verify and reverse are idempotent
+   * by state machine and row lock, and reads are reads.
+   */
+  retries?: number;
   /** Custom fetch implementation (defaults to global fetch). */
   fetch?: typeof fetch;
 }
@@ -124,12 +162,14 @@ export class ShadPayClient {
   private readonly baseURL: string;
   private readonly token: string;
   private readonly timeoutMs: number;
+  private readonly retries: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(baseURL: string, token: string, opts: ClientOptions = {}) {
     this.baseURL = baseURL.replace(/\/+$/, "");
     this.token = token;
     this.timeoutMs = opts.timeoutMs ?? 30000;
+    this.retries = opts.retries ?? 2;
     this.fetchImpl = opts.fetch ?? fetch;
   }
 
@@ -195,6 +235,20 @@ export class ShadPayClient {
   }
 
   private async raw<T>(method: string, path: string, body?: unknown): Promise<Envelope<T>> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.attempt<T>(method, path, body);
+      } catch (err) {
+        if (attempt >= this.retries || !isRetryable(err)) throw err;
+        // Jittered exponential backoff, honouring Retry-After when the server sent one. A
+        // fixed-delay loop from every integrator at once is how a struggling service is kept
+        // struggling.
+        await sleep(backoffMs(attempt, err));
+      }
+    }
+  }
+
+  private async attempt<T>(method: string, path: string, body?: unknown): Promise<Envelope<T>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res: Response;
@@ -228,7 +282,7 @@ export class ShadPayClient {
     }
     if (!res.ok || env.error) {
       const e = env.error ?? { code: "INTERNAL_ERROR", message: "request failed" };
-      throw new ApiError(e.code, e.message, res.status, e.details);
+      throw new ApiError(e.code, e.message, res.status, e.details, retryAfterMs(res));
     }
     return env;
   }

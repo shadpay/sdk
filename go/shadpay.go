@@ -60,6 +60,8 @@ type APIError struct {
 	Code    string       // stable error code (see the Code* constants)
 	Message string       // human-readable message
 	Details []FieldError // field-level details for validation errors
+	// RetryAfter is what the server asked for on a 429. Zero when it sent nothing.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -123,7 +125,17 @@ type Client struct {
 	baseURL string
 	token   string
 	http    *http.Client
+	retries int
 }
+
+// DefaultRetries is how many extra attempts a transient failure gets.
+//
+// Retrying is safe on every operation this client exposes, and that is a property of the API
+// rather than a hope: create is idempotent on merchant_ref, verify and reverse are idempotent by
+// state machine and row lock, and reads are reads. Without this every integrator writes the loop
+// themselves against a contract they have to infer, and the first thing a naive one does is
+// hammer verify with no backoff.
+const DefaultRetries = 2
 
 // Option configures a Client.
 type Option func(*Client)
@@ -136,6 +148,15 @@ func WithTimeout(d time.Duration) Option {
 	return func(c *Client) { c.http = &http.Client{Timeout: d} }
 }
 
+// WithRetries sets how many extra attempts a transient failure gets. Zero disables retrying.
+func WithRetries(n int) Option {
+	return func(c *Client) {
+		if n >= 0 {
+			c.retries = n
+		}
+	}
+}
+
 // New builds a client. baseURL is the API root (e.g. "https://api.shadpay.ir"); token is the
 // merchant's static API token (sent as X-Token). The merchant's server must also be on the
 // IP allowlist — enforced server-side.
@@ -144,6 +165,7 @@ func New(baseURL, token string, opts ...Option) *Client {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		http:    &http.Client{Timeout: DefaultTimeout},
+		retries: DefaultRetries,
 	}
 	for _, o := range opts {
 		o(c)
@@ -298,6 +320,63 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 // raw performs a request and returns the decoded envelope, mapping a non-2xx / error body to an
 // *APIError.
 func (c *Client) raw(ctx context.Context, method, path string, body any) (*dataEnvelope, error) {
+	var (
+		env *dataEnvelope
+		err error
+	)
+	for attempt := 0; ; attempt++ {
+		env, err = c.attempt(ctx, method, path, body)
+		if attempt >= c.retries || !retryable(err) {
+			return env, err
+		}
+		// Jittered exponential backoff, honouring Retry-After when the server sent one. A
+		// fixed-delay loop from every integrator at once is how a struggling service is kept
+		// struggling.
+		select {
+		case <-ctx.Done():
+			return env, err
+		case <-time.After(backoff(attempt, err)):
+		}
+	}
+}
+
+// retryable reports whether an error is worth another attempt.
+//
+// Only 429, 502, 503, 504 and transport failures. Every other 4xx means the same thing however
+// many times it is sent, and retrying it wastes the caller's time and ours.
+func retryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		// A transport failure: the request may not have reached us at all. Every operation this
+		// client exposes is idempotent, which is what makes re-sending safe.
+		return true
+	}
+	switch apiErr.Status {
+	case http.StatusTooManyRequests, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+// backoff is 250ms, 500ms, 1s… with jitter, or whatever Retry-After asked for.
+func backoff(attempt int, err error) time.Duration {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+		return apiErr.RetryAfter
+	}
+	base := 250 * time.Millisecond << uint(attempt)
+	if base > 4*time.Second {
+		base = 4 * time.Second
+	}
+	return base + time.Duration(rand.Int64N(int64(base/2)+1))
+}
+
+func (c *Client) attempt(ctx context.Context, method, path string, body any) (*dataEnvelope, error) {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -335,17 +414,33 @@ func (c *Client) raw(ctx context.Context, method, path string, body any) (*dataE
 				return nil, fmt.Errorf("shadpay: decode response: %w", err)
 			}
 			// Non-2xx with an unparseable body: still surface a typed error.
-			return nil, &APIError{Status: resp.StatusCode, Code: CodeInternal, Message: strings.TrimSpace(string(raw))}
+			return nil, &APIError{
+				Status: resp.StatusCode, Code: CodeInternal,
+				Message:    strings.TrimSpace(string(raw)),
+				RetryAfter: retryAfter(resp),
+			}
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || env.Error != nil {
-		e := &APIError{Status: resp.StatusCode, Code: CodeInternal, Message: "request failed"}
+		e := &APIError{
+			Status: resp.StatusCode, Code: CodeInternal, Message: "request failed",
+			RetryAfter: retryAfter(resp),
+		}
 		if env.Error != nil {
 			e.Code, e.Message, e.Details = env.Error.Code, env.Error.Message, env.Error.Details
 		}
 		return nil, e
 	}
 	return &env, nil
+}
+
+// retryAfter reads the server's Retry-After header, in the seconds form the API sends.
+func retryAfter(resp *http.Response) time.Duration {
+	secs, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
+	if err != nil || secs <= 0 {
+		return 0
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // AsAPIError returns the *APIError in err's chain, if any.

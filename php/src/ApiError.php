@@ -9,13 +9,26 @@ namespace ShadPay;
  */
 final class ApiError extends \RuntimeException
 {
+    /**
+     * The standard error code, e.g. PAYMENT_NOT_PAYABLE.
+     *
+     * It is assigned rather than declared. \Exception already has a $code property, and PHP 8.5
+     * refuses to redeclare it as readonly — the SDK fatals on load there, which is a client that
+     * simply does not run on a current PHP. Assigning to the inherited property keeps
+     * `$e->code` reading as the string it always did, on every supported version.
+     *
+     * @var string
+     */
+    public $code;
+
     /** @param array<int,array{field:string,message:string}> $details */
     public function __construct(
-        public readonly string $code,
+        string $code,
         string $message,
         public readonly int $status,
         public readonly array $details = []
     ) {
         parent::__construct(sprintf('shadpay: %s (%s, http %d)', $message, $code, $status));
+        $this->code = $code;
     }
 }

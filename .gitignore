@@ -28,3 +28,4 @@ go/bin/
 .idea/
 .vscode/
 .DS_Store
+php/.phpunit.result.cache

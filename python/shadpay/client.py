@@ -7,6 +7,8 @@ are integer Rial — never floats; convert to Toman for display in your own code
 from __future__ import annotations
 
 import json
+import random
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +26,12 @@ CODE_NOT_FOUND = "NOT_FOUND"
 CODE_INVALID_STATE = "INVALID_STATE"
 CODE_DUPLICATE_REF = "DUPLICATE_REF"
 CODE_PAYMENT_NOT_PAYABLE = "PAYMENT_NOT_PAYABLE"
+# The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a payment, so
+# a merchant cannot predict this — which is why it has to be reachable from here.
+CODE_REVERSE_NOT_SUPPORTED = "REVERSE_NOT_SUPPORTED"
+# The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a payment,
+# so a merchant cannot predict this — which is why it has to be reachable from here.
+REVERSE_NOT_SUPPORTED = "REVERSE_NOT_SUPPORTED"
 CODE_RATE_LIMITED = "RATE_LIMITED"
 CODE_PSP_ERROR = "PSP_ERROR"
 CODE_INTERNAL = "INTERNAL_ERROR"
@@ -114,6 +122,32 @@ class Settlement:
 
 
 @dataclass
+class LedgerEntry:
+    """One signed line in the merchant's ledger.
+
+    Amounts are integer Rial: a capture is positive, a fee and a reversal are negative.
+    """
+
+    id: str
+    entry_type: str
+    amount_rial: int
+    created_at: str
+    payment_id: str = ""
+    settlement_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "LedgerEntry":
+        return cls(
+            id=d["id"],
+            entry_type=d.get("entry_type", ""),
+            amount_rial=d.get("amount_rial", 0),
+            created_at=d.get("created_at", ""),
+            payment_id=d.get("payment_id", ""),
+            settlement_id=d.get("settlement_id", ""),
+        )
+
+
+@dataclass
 class Page(Generic[T]):
     items: list[T] = field(default_factory=list)
     next_cursor: Optional[str] = None
@@ -153,6 +187,13 @@ class Client:
 
     def list_payments(self, cursor: Optional[str] = None, limit: int = 0) -> Page[Payment]:
         return self._list("/v1/payments", Payment.from_dict, cursor, limit)
+
+    def list_ledger(self, cursor: Optional[str] = None, limit: int = 0) -> "Page[LedgerEntry]":
+        """A page of the merchant's ledger entries, newest first.
+
+        This is the statement behind the balance: what each figure is made of.
+        """
+        return self._list("/v1/ledger", LedgerEntry.from_dict, cursor, limit)
 
     def list_settlements(self, cursor: Optional[str] = None, limit: int = 0) -> Page[Settlement]:
         return self._list("/v1/settlements", Settlement.from_dict, cursor, limit)

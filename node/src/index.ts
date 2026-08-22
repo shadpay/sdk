@@ -11,9 +11,19 @@ export type ErrorCode =
   | "INVALID_STATE"
   | "DUPLICATE_REF"
   | "PAYMENT_NOT_PAYABLE"
+  // The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a
+  // payment, so a merchant cannot predict this — which is why it must be reachable here.
+  | "REVERSE_NOT_SUPPORTED"
   | "RATE_LIMITED"
   | "PSP_ERROR"
-  | "INTERNAL_ERROR";
+  | "INTERNAL_ERROR"
+  // Open on purpose: the server may add a code before this client does, and a consumer with an
+  // exhaustive switch should not stop compiling when it does.
+  | (string & {});
+
+/** Sent as the User-Agent so a deployment can tell which client versions are in the field. */
+export const VERSION = "0.1.0";
+const USER_AGENT = `shadpay-node/${VERSION}`;
 
 export type PaymentState =
   | "CREATED"
@@ -52,6 +62,17 @@ export interface Payment {
 
 export interface CreateResult extends Payment {
   redirect_url: string;
+}
+
+/** One signed line in the merchant's ledger. Amounts are integer Rial: a capture is positive, a
+ * fee and a reversal are negative. */
+export interface LedgerEntry {
+  id: string;
+  payment_id?: string;
+  entry_type: string;
+  amount_rial: number;
+  settlement_id?: string;
+  created_at: string;
 }
 
 export interface Balance {
@@ -139,6 +160,14 @@ export class ShadPayClient {
     return this.list<Payment>("/v1/payments", cursor, limit);
   }
 
+  /**
+   * A page of the merchant's ledger entries, newest first. This is the statement behind the
+   * balance: what each figure is made of.
+   */
+  listLedger(cursor?: string, limit?: number): Promise<Page<LedgerEntry>> {
+    return this.list<LedgerEntry>("/v1/ledger", cursor, limit);
+  }
+
   listSettlements(cursor?: string, limit?: number): Promise<Page<Settlement>> {
     return this.list<Settlement>("/v1/settlements", cursor, limit);
   }
@@ -175,6 +204,10 @@ export class ShadPayClient {
         headers: {
           "X-Token": this.token,
           Accept: "application/json",
+          // Without this every SDK request is indistinguishable from curl server-side, so
+          // nobody can tell which clients merchants run, warn a version with a known bug, or
+          // plan a deprecation.
+          "User-Agent": USER_AGENT,
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,

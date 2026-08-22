@@ -17,6 +17,12 @@ public static class ErrorCodes
     public const string InvalidState = "INVALID_STATE";
     public const string DuplicateRef = "DUPLICATE_REF";
     public const string PaymentNotPayable = "PAYMENT_NOT_PAYABLE";
+
+    /// <summary>
+    /// The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a
+    /// payment, so a merchant cannot predict this — which is why it has to be reachable here.
+    /// </summary>
+    public const string ReverseNotSupported = "REVERSE_NOT_SUPPORTED";
     public const string RateLimited = "RATE_LIMITED";
     public const string PspError = "PSP_ERROR";
     public const string Internal = "INTERNAL_ERROR";
@@ -79,6 +85,18 @@ public sealed record Settlement(
     [property: JsonPropertyName("reference")] string? Reference = null,
     [property: JsonPropertyName("settled_at")] string? SettledAt = null);
 
+/// <summary>
+/// One signed line in the merchant's ledger. Amounts are integer Rial: a capture is positive,
+/// a fee and a reversal are negative.
+/// </summary>
+public sealed record LedgerEntry(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("entry_type")] string EntryType,
+    [property: JsonPropertyName("amount_rial")] long AmountRial,
+    [property: JsonPropertyName("created_at")] string CreatedAt,
+    [property: JsonPropertyName("payment_id")] string? PaymentId = null,
+    [property: JsonPropertyName("settlement_id")] string? SettlementId = null);
+
 /// <summary>A keyset-paginated slice. Pass NextCursor to the next call while HasMore is true.</summary>
 public sealed record Page<T>(IReadOnlyList<T> Items, string? NextCursor, bool HasMore);
 
@@ -126,6 +144,13 @@ public sealed class ShadPayClient
 
     public Task<Page<Payment>> ListPaymentsAsync(string? cursor = null, int limit = 0, CancellationToken ct = default)
         => ListAsync<Payment>("/v1/payments", cursor, limit, ct);
+
+    /// <summary>
+    /// A page of the merchant's ledger entries, newest first. This is the statement behind the
+    /// balance: what each figure is made of.
+    /// </summary>
+    public Task<Page<LedgerEntry>> ListLedgerAsync(string? cursor = null, int limit = 0, CancellationToken ct = default)
+        => ListAsync<LedgerEntry>("/v1/ledger", cursor, limit, ct);
 
     public Task<Page<Settlement>> ListSettlementsAsync(string? cursor = null, int limit = 0, CancellationToken ct = default)
         => ListAsync<Settlement>("/v1/settlements", cursor, limit, ct);

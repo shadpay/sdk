@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +20,13 @@ import (
 
 // DefaultTimeout bounds each request when the caller does not set one.
 const DefaultTimeout = 30 * time.Second
+
+// Version is this client's version, sent as the User-Agent. Without it every SDK request is
+// indistinguishable from curl server-side, so nobody can tell which clients merchants are
+// running, warn a version with a known bug, or plan a deprecation.
+const Version = "0.1.0"
+
+const userAgent = "shadpay-go/" + Version
 
 // Error codes returned by the API (see docs/api-design.md). Compare an *APIError's Code against
 // these to branch on failure kinds.
@@ -31,9 +39,13 @@ const (
 	CodeInvalidState      = "INVALID_STATE"
 	CodeDuplicateRef      = "DUPLICATE_REF"
 	CodePaymentNotPayable = "PAYMENT_NOT_PAYABLE"
-	CodeRateLimited       = "RATE_LIMITED"
-	CodePSPError          = "PSP_ERROR"
-	CodeInternal          = "INTERNAL_ERROR"
+	// CodeReverseNotSupported: the payment's PSP has no reverse before verify. ShadPay
+	// deliberately hides which PSP carried a payment, so a merchant cannot predict this — which
+	// is exactly why it has to be reachable from here.
+	CodeReverseNotSupported = "REVERSE_NOT_SUPPORTED"
+	CodeRateLimited         = "RATE_LIMITED"
+	CodePSPError            = "PSP_ERROR"
+	CodeInternal            = "INTERNAL_ERROR"
 )
 
 // FieldError is one field-level validation error.
@@ -194,6 +206,23 @@ func (c *Client) ListSettlements(ctx context.Context, cursor string, limit int) 
 	return listPage[Settlement](ctx, c, "/v1/settlements", cursor, limit)
 }
 
+// LedgerEntry is one signed line in the merchant's ledger. Amounts are integer Rial: a capture
+// is positive, a fee and a reversal are negative.
+type LedgerEntry struct {
+	ID           string `json:"id"`
+	PaymentID    string `json:"payment_id,omitempty"`
+	EntryType    string `json:"entry_type"`
+	AmountRial   int64  `json:"amount_rial"`
+	SettlementID string `json:"settlement_id,omitempty"`
+	CreatedAt    string `json:"created_at"`
+}
+
+// ListLedger returns a page of the merchant's ledger entries, newest first. It is the statement
+// behind the balance: what each figure is made of.
+func (c *Client) ListLedger(ctx context.Context, cursor string, limit int) (*Page[LedgerEntry], error) {
+	return listPage[LedgerEntry](ctx, c, "/v1/ledger", cursor, limit)
+}
+
 // Balance returns the merchant's current balances.
 func (c *Client) Balance(ctx context.Context) (*Balance, error) {
 	var out Balance
@@ -283,6 +312,7 @@ func (c *Client) raw(ctx context.Context, method, path string, body any) (*dataE
 	}
 	req.Header.Set("X-Token", c.token)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -92,6 +92,17 @@ final class Client
         return $this->listPage('/v1/payments', $cursor, $limit);
     }
 
+    /**
+     * A page of the merchant's ledger entries, newest first. This is the statement behind the
+     * balance: what each figure is made of.
+     *
+     * @return array{items:array<int,array<string,mixed>>,next_cursor:?string,has_more:bool}
+     */
+    public function listLedger(?string $cursor = null, int $limit = 0): array
+    {
+        return $this->listPage('/v1/ledger', $cursor, $limit);
+    }
+
     /** @return array{items:array<int,array<string,mixed>>,next_cursor:?string,has_more:bool} */
     public function listSettlements(?string $cursor = null, int $limit = 0): array
     {
@@ -173,6 +184,14 @@ final class Client
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_CONNECTTIMEOUT => 10,
         ]);
+        $responseHeaders = [];
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($_ch, string $line) use (&$responseHeaders): int {
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) {
+                $responseHeaders[trim($parts[0])] = trim($parts[1]);
+            }
+            return strlen($line);
+        });
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
@@ -185,6 +204,6 @@ final class Client
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         curl_close($ch);
 
-        return [$status, (string) $raw];
+        return [$status, (string) $raw, $responseHeaders];
     }
 }

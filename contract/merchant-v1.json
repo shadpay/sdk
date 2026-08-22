@@ -1,0 +1,27 @@
+{
+  "description": "The merchant API surface the SDKs wrap: the /v1 routes secured with the merchant token, and the error codes the standard envelope can carry. Generated from the swaggo spec by scripts/merchant-contract.py — do not edit by hand.",
+  "routes": [
+    "GET /v1/balance",
+    "GET /v1/ledger",
+    "GET /v1/payments",
+    "GET /v1/payments/{id}",
+    "GET /v1/settlements",
+    "POST /v1/payments",
+    "POST /v1/payments/{id}/reverse",
+    "POST /v1/payments/{id}/verify"
+  ],
+  "error_codes": [
+    "DUPLICATE_REF",
+    "FORBIDDEN",
+    "INTERNAL_ERROR",
+    "INVALID_STATE",
+    "IP_NOT_ALLOWED",
+    "NOT_FOUND",
+    "PAYMENT_NOT_PAYABLE",
+    "PSP_ERROR",
+    "RATE_LIMITED",
+    "REVERSE_NOT_SUPPORTED",
+    "UNAUTHENTICATED",
+    "VALIDATION_ERROR"
+  ]
+}

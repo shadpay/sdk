@@ -3,10 +3,14 @@ stages:
   - publish
 
 # The verify jobs run each language's tests inside its toolchain container via the host docker
-# (shell executor, like the backend/frontend pipelines). Build artifacts written into the mounted
-# subdir (node_modules, vendor, bin/obj, __pycache__) are excluded from `git clean` and chowned
-# back to the runner user so a root-owned file can't fail the next checkout on the persistent
-# runner. Each language job runs only when its own directory changes.
+# (shell executor, like the backend/frontend pipelines). The whole repository is mounted and the
+# working directory is the language's own subdirectory: each client's contract test reads
+# contract/merchant-v1.json, which is shared by all five and therefore lives above them.
+#
+# Build artifacts written into the mounted tree (node_modules, vendor, bin/obj, __pycache__) are
+# excluded from `git clean` and chowned back to the runner user so a root-owned file can't fail
+# the next checkout on the persistent runner. Each language job runs when its own directory
+# changes — or when the shared contract does, since that is the other thing its tests read.
 variables:
   GIT_CLEAN_FLAGS: >-
     -ffdx
@@ -26,9 +30,10 @@ go_sdk:
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - go/**/*
+        - contract/merchant-v1.json
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/go":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/go
       -e GOPROXY="https://goproxy.cn,direct" -e GOTOOLCHAIN="go1.25.12"
       -e GOCACHE="/src/.gocache" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/golang:1.25-alpine sh -c "go vet ./... && go test ./...;
@@ -41,9 +46,10 @@ node_sdk:
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - node/**/*
+        - contract/merchant-v1.json
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/node":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/node
       -e npm_config_cache="/src/.npm"
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/node:20-alpine sh -c "npm ci && npm run typecheck && npm test &&
@@ -57,9 +63,10 @@ python_sdk:
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - python/**/*
+        - contract/merchant-v1.json
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/python":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/python
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/python:3.12-alpine sh -c "python -m unittest discover -s tests -v;
       ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
@@ -71,9 +78,10 @@ php_sdk:
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - php/**/*
+        - contract/merchant-v1.json
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/php":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/php
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/composer:2 sh -c "composer install --no-interaction --no-progress &&
       vendor/bin/phpunit;
@@ -86,9 +94,10 @@ dotnet_sdk:
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - dotnet/**/*
+        - contract/merchant-v1.json
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/dotnet":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/dotnet
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet test ShadPay.Tests/ShadPay.Tests.csproj;
       ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
@@ -107,7 +116,7 @@ npm_publish:
   extends: .publish
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/node":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/node
       -e NODE_AUTH_TOKEN="$NPM_TOKEN" -e npm_config_cache="/src/.npm"
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/node:20-alpine sh -c "printf '//registry.npmjs.org/:_authToken=%s\n' \"\$NODE_AUTH_TOKEN\" > ~/.npmrc &&
@@ -118,7 +127,7 @@ pypi_publish:
   extends: .publish
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/python":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/python
       -e TWINE_USERNAME="__token__" -e TWINE_PASSWORD="$PYPI_TOKEN"
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       docker.arvancloud.ir/python:3.12 sh -c "pip install --quiet build twine &&
@@ -129,7 +138,7 @@ nuget_publish:
   extends: .publish
   script:
     - >
-      docker run --rm -v "$CI_PROJECT_DIR/dotnet":/src -w /src
+      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/dotnet
       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
       mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet pack ShadPay/ShadPay.csproj -c Release -o out &&
       dotnet nuget push out/*.nupkg -k \"$NUGET_API_KEY\" -s https://api.nuget.org/v3/index.json --skip-duplicate;

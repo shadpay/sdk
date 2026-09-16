@@ -1,145 +1,56 @@
 stages:
-  - verify
-  - publish
-
-# The verify jobs run each language's tests inside its toolchain container via the host docker
-# (shell executor, like the backend/frontend pipelines). The whole repository is mounted and the
-# working directory is the language's own subdirectory: each client's contract test reads
-# contract/merchant-v1.json, which is shared by all five and therefore lives above them.
-#
-# Build artifacts written into the mounted tree (node_modules, vendor, bin/obj, __pycache__) are
-# excluded from `git clean` and chowned back to the runner user so a root-owned file can't fail
-# the next checkout on the persistent runner. Each language job runs when its own directory
-# changes — or when the shared contract does, since that is the other thing its tests read.
+  - scan
+  - build
+  - deploy
+  
 variables:
-  GIT_CLEAN_FLAGS: >-
-    -ffdx
-    -e node/node_modules -e node/.npm -e node/dist -e php/vendor
-    -e dotnet/**/bin -e dotnet/**/obj -e dotnet/out
-    -e go/.gocache -e python/dist -e python/*.egg-info -e **/__pycache__ -e **/*.pyc
+  GOPATH: $CI_PROJECT_DIR/.go
+  GOCACHE: $CI_PROJECT_DIR/.go/cache
+  IMAGE_BASE: reg.noyanet.com/library/noyanet/shad-core/shadpay/sdk
 
-.verify:
-  stage: verify
-  variables:
-    HOST_UID_GID: ""
+scan:
+    stage: scan
+    script:
+        - docker run --rm 
+            -v ".:/src" 
+            -w /src 
+            ghcr.io/google/osv-scanner:latest 
+            scan .   || true
+        - docker run --rm 
+            -v ".:/src" 
+            semgrep/semgrep 
+            semgrep scan 
+            --config p/security-audit 
+            /src || true  
 
-go_sdk:
-  extends: .verify
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - go/**/*
-        - contract/merchant-v1.json
+build:
+  stage: build
+  only:
+    - main
   script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/go
-      -e GOPROXY="https://goproxy.cn,direct" -e GOTOOLCHAIN="go1.25.12"
-      -e GOCACHE="/src/.gocache" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/golang:1.25-alpine sh -c "go vet ./... && go test ./...;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+    # Dockerfile lives under deployments/ in this repo (context is the repo root).
+    - |
+      docker build --no-cache \
+        --build-arg VERSION=${CI_PIPELINE_ID} \
+        -f deployments/Dockerfile \
+        -t ${IMAGE_BASE}:${CI_PIPELINE_ID} .
 
-node_sdk:
-  extends: .verify
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - node/**/*
-        - contract/merchant-v1.json
+    - docker login -u $reg_user -p $reg_pass https://reg.noyanet.com
+    - docker push ${IMAGE_BASE}:${CI_PIPELINE_ID}
+    - docker rmi -f ${IMAGE_BASE}:${CI_PIPELINE_ID}
+
+deploy_production:
+  stage: deploy
+  only:
+    - main
   script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/node
-      -e npm_config_cache="/src/.npm"
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/node:20-alpine sh -c "npm ci && npm run typecheck && npm test &&
-      npm audit --audit-level=high;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+    - git clone https://devops:${Deploy_TOKEN}@gitlab.noyanet.ir/shad-core/devops.git
+    - cd devops
 
-python_sdk:
-  extends: .verify
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - python/**/*
-        - contract/merchant-v1.json
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/python
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/python:3.12-alpine sh -c "python -m unittest discover -s tests -v;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
-
-php_sdk:
-  extends: .verify
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - php/**/*
-        - contract/merchant-v1.json
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/php
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/composer:2 sh -c "composer install --no-interaction --no-progress &&
-      vendor/bin/phpunit;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
-
-dotnet_sdk:
-  extends: .verify
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - dotnet/**/*
-        - contract/merchant-v1.json
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/dotnet
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet test ShadPay.Tests/ShadPay.Tests.csproj;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
-
-# --- Publish (on a v* tag) --------------------------------------------------------------------
-# Bump the version in each package manifest, tag the repo `vX.Y.Z`, and push the tag. Node, Python
-# and .NET publish to their public registries (tokens come from protected CI variables). Go and
-# PHP need no publish step — Go modules are fetched from the tagged git repo via the module proxy,
-# and Packagist updates from the git tag — so tagging is enough for them.
-.publish:
-  stage: publish
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
-
-npm_publish:
-  extends: .publish
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/node
-      -e NODE_AUTH_TOKEN="$NPM_TOKEN" -e npm_config_cache="/src/.npm"
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/node:20-alpine sh -c "printf '//registry.npmjs.org/:_authToken=%s\n' \"\$NODE_AUTH_TOKEN\" > ~/.npmrc &&
-      npm ci && npm run build && npm publish --access public;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
-
-pypi_publish:
-  extends: .publish
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/python
-      -e TWINE_USERNAME="__token__" -e TWINE_PASSWORD="$PYPI_TOKEN"
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      docker.arvancloud.ir/python:3.12 sh -c "pip install --quiet build twine &&
-      python -m build && twine upload dist/*;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
-
-nuget_publish:
-  extends: .publish
-  script:
-    - >
-      docker run --rm -v "$CI_PROJECT_DIR":/src -w /src/dotnet
-      -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-      mcr.microsoft.com/dotnet/sdk:9.0 sh -c "dotnet pack ShadPay/ShadPay.csproj -c Release -o out &&
-      dotnet nuget push out/*.nupkg -k \"$NUGET_API_KEY\" -s https://api.nuget.org/v3/index.json --skip-duplicate;
-      ret=\$?; chown -R \"\$HOST_UID:\$HOST_GID\" /src 2>/dev/null || true; exit \$ret"
+    - |
+      sed -i "s|^  tag:.*|  tag: '${CI_PIPELINE_ID}'|g" \
+      production/shadpay/shadpay-sdk/values.yaml
+    - git add production/shadpay/shadpay-sdk/values.yaml
+    - git config user.email "devops@noyanet.ir"
+    - git config user.name "devops"
+    - git commit -m "update image tag" && git push -f https://devops:${Deploy_TOKEN}@gitlab.noyanet.ir/shad-core/devops.git

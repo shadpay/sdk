@@ -75,6 +75,33 @@ public class ClientTests
     }
 
     [Fact]
+    public async Task Refund_SendsTheReferenceAndParsesTheRefund()
+    {
+        var (client, handler) = Make(HttpStatusCode.Created, new
+        {
+            data = new { id = "r1", payment_id = "p1", merchant_refund_ref = "RFD-1", amount_rial = 500000, status = "SUCCEEDED", created_at = "x" },
+        });
+
+        var r = await client.RefundAsync("p1", "RFD-1", 500000);
+        Assert.Equal("SUCCEEDED", r.Status);
+        Assert.Equal(HttpMethod.Post, handler.LastRequest!.Method);
+        Assert.EndsWith("/v1/payments/p1/refunds", handler.LastRequest.RequestUri!.AbsolutePath);
+        using var sent = System.Text.Json.JsonDocument.Parse(handler.LastBody!);
+        Assert.Equal("RFD-1", sent.RootElement.GetProperty("merchant_refund_ref").GetString());
+        Assert.Equal(500000, sent.RootElement.GetProperty("amount_rial").GetInt64());
+    }
+
+    [Fact]
+    public async Task Refund_MapsRefundExceedsRefundable()
+    {
+        var (client, _) = Make(HttpStatusCode.Conflict, new { error = new { code = "REFUND_EXCEEDS_REFUNDABLE", message = "too much" } });
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => client.RefundAsync("p1", "R", 1));
+        Assert.Equal(ErrorCodes.RefundExceedsRefundable, ex.Code);
+        Assert.Equal(409, ex.Status);
+    }
+
+    [Fact]
     public async Task ListPayments_Paginates()
     {
         var (client, handler) = Make(HttpStatusCode.OK, new

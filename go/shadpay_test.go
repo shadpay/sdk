@@ -233,3 +233,40 @@ func TestRetriesCanBeDisabled(t *testing.T) {
 		t.Fatalf("made %d attempts with retries disabled, want 1", calls)
 	}
 }
+
+func TestRefund_SendsTheReferenceAndParsesTheRefund(t *testing.T) {
+	var body map[string]any
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.Method + " " + r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"data":{"id":"r1","payment_id":"p1","merchant_refund_ref":"RFD-1","amount_rial":500000,"status":"SUCCEEDED","created_at":"2026-01-01T00:00:00Z"}}`))
+	}))
+	defer srv.Close()
+
+	r, err := New(srv.URL, "t").Refund(context.Background(), "p1", RefundInput{MerchantRefundRef: "RFD-1", AmountRial: 500000})
+	if err != nil {
+		t.Fatalf("Refund: %v", err)
+	}
+	if path != "POST /v1/payments/p1/refunds" || body["merchant_refund_ref"] != "RFD-1" || body["amount_rial"] != float64(500000) {
+		t.Fatalf("sent %s %v", path, body)
+	}
+	if r.Status != "SUCCEEDED" || r.AmountRial != 500000 {
+		t.Fatalf("unexpected refund: %+v", r)
+	}
+}
+
+func TestRefund_MapsRefundExceedsRefundable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":{"code":"REFUND_EXCEEDS_REFUNDABLE","message":"too much"}}`))
+	}))
+	defer srv.Close()
+
+	_, err := New(srv.URL, "t").Refund(context.Background(), "p1", RefundInput{MerchantRefundRef: "R", AmountRial: 1})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != CodeRefundExceedsRefundable {
+		t.Fatalf("err = %v, want %s", err, CodeRefundExceedsRefundable)
+	}
+}

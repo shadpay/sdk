@@ -34,6 +34,11 @@ CODE_NOT_FOUND = "NOT_FOUND"
 CODE_INVALID_STATE = "INVALID_STATE"
 CODE_DUPLICATE_REF = "DUPLICATE_REF"
 CODE_PAYMENT_NOT_PAYABLE = "PAYMENT_NOT_PAYABLE"
+# Nothing on this payment can be refunded through ShadPay: it is not verified, or no Shad wallet
+# paid any of it. A card's share is refunded at the PSP.
+CODE_PAYMENT_NOT_REFUNDABLE = "PAYMENT_NOT_REFUNDABLE"
+# The refund asks for more than the payer's wallets paid and have not already been given back.
+CODE_REFUND_EXCEEDS_REFUNDABLE = "REFUND_EXCEEDS_REFUNDABLE"
 # The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a payment, so
 # a merchant cannot predict this — which is why it has to be reachable from here.
 CODE_REVERSE_NOT_SUPPORTED = "REVERSE_NOT_SUPPORTED"
@@ -96,6 +101,37 @@ class CreateResult(Payment):
     def from_dict(cls, d: dict) -> "CreateResult":
         p = Payment.from_dict(d)
         return cls(**p.__dict__, redirect_url=d.get("redirect_url", ""))
+
+
+@dataclass
+class Refund:
+    """Money returned to the Shad wallets that paid for a payment.
+
+    ``status`` is PENDING while it is on its way back and SUCCEEDED once every wallet has it. A
+    pending refund completes on its own, so read it again rather than refunding again.
+    """
+
+    id: str
+    payment_id: str
+    merchant_refund_ref: str
+    amount_rial: int
+    status: str
+    created_at: str
+    reason: str = ""
+    completed_at: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Refund":
+        return cls(
+            id=d["id"],
+            payment_id=d.get("payment_id", ""),
+            merchant_refund_ref=d.get("merchant_refund_ref", ""),
+            amount_rial=d.get("amount_rial", 0),
+            status=d.get("status", ""),
+            created_at=d.get("created_at", ""),
+            reason=d.get("reason", ""),
+            completed_at=d.get("completed_at"),
+        )
 
 
 @dataclass
@@ -208,6 +244,22 @@ class Client:
         """Return the money to the payer before settlement. Idempotent."""
         data = self._request("POST", f"/v1/payments/{urllib.parse.quote(payment_id)}/reverse")["data"]
         return Payment.from_dict(data)
+
+    def refund(self, payment_id: str, merchant_refund_ref: str, amount_rial: int, reason: str = "") -> Refund:
+        """Return part or all of what the payer's Shad wallets paid for a verified payment.
+
+        Each wallet gets back its own share. A card's share is not refunded here; it is returned
+        at the PSP. Idempotent on merchant_refund_ref.
+        """
+        body = {"merchant_refund_ref": merchant_refund_ref, "amount_rial": amount_rial}
+        if reason:
+            body["reason"] = reason
+        data = self._request("POST", f"/v1/payments/{urllib.parse.quote(payment_id)}/refunds", body)["data"]
+        return Refund.from_dict(data)
+
+    def list_refunds(self, payment_id: str) -> list[Refund]:
+        """A payment's refunds, oldest first."""
+        return self._list(f"/v1/payments/{urllib.parse.quote(payment_id)}/refunds", Refund.from_dict, None, 0).items
 
     def list_payments(self, cursor: Optional[str] = None, limit: int = 0) -> Page[Payment]:
         return self._list("/v1/payments", Payment.from_dict, cursor, limit)

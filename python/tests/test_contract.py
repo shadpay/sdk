@@ -43,6 +43,9 @@ class _Recorder(BaseHTTPRequestHandler):
             "amount_rial": 1,
             "state": "CREATED",
             "created_at": "2026-01-01T00:00:00Z",
+            "payment_id": "p1",
+            "merchant_refund_ref": "R1",
+            "status": "SUCCEEDED",
             "settleable_rial": 0,
             "settled_rial": 0,
         }
@@ -52,6 +55,7 @@ class _Recorder(BaseHTTPRequestHandler):
             "/v1/payments",
             "/v1/settlements",
             "/v1/ledger",
+            "/v1/payments/{id}/refunds",
         )
         data = [] if listing else payment
         self.wfile.write(
@@ -83,6 +87,8 @@ class ContractTest(unittest.TestCase):
         c.get_payment("PID")
         c.verify("PID")
         c.reverse("PID")
+        c.refund("PID", "R1", 1)
+        c.list_refunds("PID")
         c.list_payments()
         c.list_settlements()
         c.list_ledger()
@@ -102,6 +108,8 @@ class ContractTest(unittest.TestCase):
             client_module.CODE_INVALID_STATE,
             client_module.CODE_DUPLICATE_REF,
             client_module.CODE_PAYMENT_NOT_PAYABLE,
+            client_module.CODE_PAYMENT_NOT_REFUNDABLE,
+            client_module.CODE_REFUND_EXCEEDS_REFUNDABLE,
             client_module.CODE_REVERSE_NOT_SUPPORTED,
             client_module.CODE_RATE_LIMITED,
             client_module.CODE_PSP_ERROR,

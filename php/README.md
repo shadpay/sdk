@@ -29,12 +29,16 @@ try {
 ```
 
 ## Methods
-`createPayment` · `getPayment` · `verify` · `reverse` · `listPayments` · `listSettlements` ·
+`createPayment` · `getPayment` · `verify` · `reverse` · `refund` · `listRefunds` · `listPayments` · `listSettlements` ·
 `balance`.
 
 ## Notes
 - **Auth:** token sent as `X-Token`; your server must be on the merchant IP allowlist.
 - **Idempotency:** reuse the `merchant_ref` to safely retry create.
+- **Refunds:** `refund($paymentId, $merchantRefundRef, $amountRial, $reason = '')` returns only
+  what the payer's Shad wallets paid; a card's share is refunded at the PSP. Reuse
+  `$merchantRefundRef` to retry safely. A `PENDING` refund completes on its own — read it with
+  `listRefunds`.
 - **Errors:** non-2xx responses throw `ShadPay\ApiError` with a stable `->code` (e.g.
   `Client::CODE_PAYMENT_NOT_PAYABLE`).
 - **The redirect result is non-authoritative** — always `verify` to learn the outcome.

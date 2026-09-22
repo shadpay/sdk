@@ -68,6 +68,8 @@ func TestEveryContractRouteIsCalledAndNoOthers(t *testing.T) {
 	_, _ = c.GetPayment(ctx, "PID")
 	_, _ = c.Verify(ctx, "PID")
 	_, _ = c.Reverse(ctx, "PID")
+	_, _ = c.Refund(ctx, "PID", RefundInput{MerchantRefundRef: "R1", AmountRial: 1})
+	_, _ = c.ListRefunds(ctx, "PID")
 	_, _ = c.ListPayments(ctx, "", 0)
 	_, _ = c.ListSettlements(ctx, "", 0)
 	_, _ = c.ListLedger(ctx, "", 0)
@@ -95,18 +97,20 @@ func TestEveryContractErrorCodeHasAName(t *testing.T) {
 	// Listed by constant, not by literal: a code the contract gains and this package has not
 	// defined cannot even be added to this list without adding the constant.
 	known := map[string]bool{
-		CodeValidation:          true,
-		CodeUnauthenticated:     true,
-		CodeIPNotAllowed:        true,
-		CodeForbidden:           true,
-		CodeNotFound:            true,
-		CodeInvalidState:        true,
-		CodeDuplicateRef:        true,
-		CodePaymentNotPayable:   true,
-		CodeReverseNotSupported: true,
-		CodeRateLimited:         true,
-		CodePSPError:            true,
-		CodeInternal:            true,
+		CodeValidation:              true,
+		CodeUnauthenticated:         true,
+		CodeIPNotAllowed:            true,
+		CodeForbidden:               true,
+		CodeNotFound:                true,
+		CodeInvalidState:            true,
+		CodeDuplicateRef:            true,
+		CodePaymentNotPayable:       true,
+		CodePaymentNotRefundable:    true,
+		CodeRefundExceedsRefundable: true,
+		CodeReverseNotSupported:     true,
+		CodeRateLimited:             true,
+		CodePSPError:                true,
+		CodeInternal:                true,
 	}
 	for _, code := range want.ErrorCodes {
 		if !known[code] {

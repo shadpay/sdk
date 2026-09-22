@@ -19,6 +19,15 @@ public static class ErrorCodes
     public const string PaymentNotPayable = "PAYMENT_NOT_PAYABLE";
 
     /// <summary>
+    /// Nothing on this payment can be refunded through ShadPay: it is not verified, or no Shad
+    /// wallet paid any of it. A card's share is refunded at the PSP.
+    /// </summary>
+    public const string PaymentNotRefundable = "PAYMENT_NOT_REFUNDABLE";
+
+    /// <summary>The refund asks for more than the payer's wallets paid and have not already been given back.</summary>
+    public const string RefundExceedsRefundable = "REFUND_EXCEEDS_REFUNDABLE";
+
+    /// <summary>
     /// The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a
     /// payment, so a merchant cannot predict this — which is why it has to be reachable here.
     /// </summary>
@@ -71,6 +80,21 @@ public sealed record CreateResult(
     [property: JsonPropertyName("redirect_url")] string RedirectUrl,
     [property: JsonPropertyName("settled_amount_rial")] long? SettledAmountRial = null);
 
+/// <summary>
+/// Money returned to the Shad wallets that paid for a payment. Status is PENDING while it is on
+/// its way back and SUCCEEDED once every wallet has it; a pending refund completes on its own, so
+/// read it again rather than refunding again.
+/// </summary>
+public sealed record Refund(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("payment_id")] string PaymentId,
+    [property: JsonPropertyName("merchant_refund_ref")] string MerchantRefundRef,
+    [property: JsonPropertyName("amount_rial")] long AmountRial,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("created_at")] string CreatedAt,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("completed_at")] string? CompletedAt = null);
+
 public sealed record Balance(
     [property: JsonPropertyName("settleable_rial")] long SettleableRial,
     [property: JsonPropertyName("settled_rial")] long SettledRial,
@@ -90,7 +114,7 @@ public sealed record Settlement(
 
 /// <summary>
 /// One signed line in the merchant's ledger. Amounts are integer Rial: a capture is positive,
-/// a fee and a reversal are negative.
+/// a fee and a reversal are negative, and a fee given back with a refund is positive.
 /// </summary>
 public sealed record LedgerEntry(
     [property: JsonPropertyName("id")] string Id,
@@ -156,6 +180,26 @@ public sealed class ShadPayClient
     /// <summary>Return the money to the payer before settlement. Idempotent.</summary>
     public Task<Payment> ReverseAsync(string id, CancellationToken ct = default)
         => RequestAsync<Payment>(HttpMethod.Post, $"/v1/payments/{Uri.EscapeDataString(id)}/reverse", null, ct);
+
+    /// <summary>
+    /// Return part or all of what the payer's Shad wallets paid for a verified payment, each
+    /// wallet its own share. A card's share is not refunded here; it is returned at the PSP.
+    /// Idempotent on <paramref name="merchantRefundRef"/>.
+    /// </summary>
+    public Task<Refund> RefundAsync(string paymentId, string merchantRefundRef, long amountRial, string? reason = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object>
+        {
+            ["merchant_refund_ref"] = merchantRefundRef,
+            ["amount_rial"] = amountRial,
+        };
+        if (!string.IsNullOrEmpty(reason)) body["reason"] = reason;
+        return RequestAsync<Refund>(HttpMethod.Post, $"/v1/payments/{Uri.EscapeDataString(paymentId)}/refunds", body, ct);
+    }
+
+    /// <summary>A payment's refunds, oldest first.</summary>
+    public async Task<IReadOnlyList<Refund>> ListRefundsAsync(string paymentId, CancellationToken ct = default)
+        => (await ListAsync<Refund>($"/v1/payments/{Uri.EscapeDataString(paymentId)}/refunds", null, 0, ct).ConfigureAwait(false)).Items;
 
     public Task<Page<Payment>> ListPaymentsAsync(string? cursor = null, int limit = 0, CancellationToken ct = default)
         => ListAsync<Payment>("/v1/payments", cursor, limit, ct);

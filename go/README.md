@@ -50,6 +50,8 @@ func main() {
 - `GetPayment(ctx, id) (*Payment, error)`
 - `Verify(ctx, id) (*Payment, error)` — idempotent
 - `Reverse(ctx, id) (*Payment, error)` — idempotent
+- `Refund(ctx, paymentID, RefundInput) (*Refund, error)` — returns what the payer's Shad wallets paid (not a card's share); idempotent on `MerchantRefundRef`
+- `ListRefunds(ctx, paymentID) ([]Refund, error)`
 - `ListPayments(ctx, cursor, limit) (*Page[Payment], error)`
 - `ListSettlements(ctx, cursor, limit) (*Page[Settlement], error)`
 - `Balance(ctx) (*Balance, error)`
@@ -59,6 +61,9 @@ func main() {
   allowlist (enforced server-side).
 - **Idempotency:** reuse `MerchantRef` to safely retry create — a repeat returns the existing
   payment.
+- **Refunds:** `Refund` returns only what the payer's Shad wallets paid; a card's share is
+  refunded at the PSP. Reuse `MerchantRefundRef` to retry safely. A `PENDING` refund completes on
+  its own — read it with `ListRefunds` rather than refunding again.
 - **Errors:** non-2xx responses become `*APIError` with a stable `Code` (e.g.
   `shadpay.CodePaymentNotPayable`). Use `AsAPIError` to unwrap.
 - **Redirect result is non-authoritative** — always `Verify` to learn the real outcome.

@@ -72,6 +72,25 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(p.state, "VERIFIED")
         self.assertEqual(p.settled_amount_rial, 50000)
 
+    def test_refund(self):
+        _STATE["status"] = 201
+        _STATE["body"] = {"data": {
+            "id": "r1", "payment_id": "p1", "merchant_refund_ref": "RFD-1", "amount_rial": 500000,
+            "status": "SUCCEEDED", "created_at": "2026-01-01T00:00:00Z",
+        }}
+        r = self.client.refund("p1", "RFD-1", 500000)
+        self.assertEqual(r.status, "SUCCEEDED")
+        self.assertEqual(_STATE["last"]["method"], "POST")
+        self.assertEqual(_STATE["last"]["path"], "/v1/payments/p1/refunds")
+        self.assertEqual(_STATE["last"]["body"], {"merchant_refund_ref": "RFD-1", "amount_rial": 500000})
+
+    def test_refund_too_large(self):
+        _STATE["status"] = 409
+        _STATE["body"] = {"error": {"code": "REFUND_EXCEEDS_REFUNDABLE", "message": "too much"}}
+        with self.assertRaises(ApiError) as ctx:
+            self.client.refund("p1", "R", 1)
+        self.assertEqual(ctx.exception.code, "REFUND_EXCEEDS_REFUNDABLE")
+
     def test_list_pagination(self):
         _STATE["status"] = 200
         _STATE["body"] = {

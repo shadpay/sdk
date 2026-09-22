@@ -7,6 +7,7 @@ from .client import (
     CreateResult,
     Page,
     Payment,
+    Refund,
     Settlement,
 )
 
@@ -17,6 +18,7 @@ __all__ = [
     "CreateResult",
     "Page",
     "Payment",
+    "Refund",
     "Settlement",
 ]
 

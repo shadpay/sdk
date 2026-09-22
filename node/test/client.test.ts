@@ -93,3 +93,33 @@ it("retries a transient failure and gives up on a conflict", async () => {
   await expect(strict.verify("p1")).rejects.toThrow();
   expect(calls).toBe(1);
 });
+
+describe("refunds", () => {
+  it("sends the reference and parses the refund", async () => {
+    const { impl, calls } = stubFetch(201, {
+      data: {
+        id: "r1",
+        payment_id: "p1",
+        merchant_refund_ref: "RFD-1",
+        amount_rial: 500000,
+        status: "SUCCEEDED",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    });
+    const r = await new ShadPayClient("https://api.test", "t", { fetch: impl }).refund("p1", {
+      merchantRefundRef: "RFD-1",
+      amountRial: 500000,
+    });
+    expect(r.status).toBe("SUCCEEDED");
+    expect(calls[0].init.method).toBe("POST");
+    expect(calls[0].url).toContain("/v1/payments/p1/refunds");
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ merchant_refund_ref: "RFD-1", amount_rial: 500000 });
+  });
+
+  it("maps a refund that is too large", async () => {
+    const { impl } = stubFetch(409, { error: { code: "REFUND_EXCEEDS_REFUNDABLE", message: "too much" } });
+    await expect(
+      new ShadPayClient("https://api.test", "t", { fetch: impl }).refund("p1", { merchantRefundRef: "R", amountRial: 1 }),
+    ).rejects.toMatchObject({ code: "REFUND_EXCEEDS_REFUNDABLE", status: 409 } satisfies Partial<ApiError>);
+  });
+});

@@ -11,6 +11,11 @@ export type ErrorCode =
   | "INVALID_STATE"
   | "DUPLICATE_REF"
   | "PAYMENT_NOT_PAYABLE"
+  // Nothing on this payment can be refunded through ShadPay: it is not verified, or no Shad
+  // wallet paid any of it. A card's share is refunded at the PSP.
+  | "PAYMENT_NOT_REFUNDABLE"
+  // The refund asks for more than the payer's wallets paid and have not already been given back.
+  | "REFUND_EXCEEDS_REFUNDABLE"
   // The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a
   // payment, so a merchant cannot predict this — which is why it must be reachable here.
   | "REVERSE_NOT_SUPPORTED"
@@ -94,8 +99,31 @@ export interface CreateResult extends Payment {
   redirect_url: string;
 }
 
+/**
+ * Money returned to the Shad wallets that paid for a payment. `PENDING` while it is on its way
+ * back, `SUCCEEDED` once every wallet has it; a pending refund completes on its own, so read it
+ * again rather than refunding again.
+ */
+export interface Refund {
+  id: string;
+  payment_id: string;
+  merchant_refund_ref: string;
+  amount_rial: number;
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+  reason?: string;
+  created_at: string;
+  completed_at?: string;
+}
+
+/** `merchantRefundRef` is the idempotency key: repeating it returns the existing refund. */
+export interface RefundInput {
+  merchantRefundRef: string;
+  amountRial: number;
+  reason?: string;
+}
+
 /** One signed line in the merchant's ledger. Amounts are integer Rial: a capture is positive, a
- * fee and a reversal are negative. */
+ * fee and a reversal are negative, and a fee given back with a refund is positive. */
 export interface LedgerEntry {
   id: string;
   payment_id?: string;
@@ -194,6 +222,26 @@ export class ShadPayClient {
   /** Return the money to the payer before settlement. Idempotent. */
   reverse(id: string): Promise<Payment> {
     return this.request<Payment>("POST", `/v1/payments/${encodeURIComponent(id)}/reverse`);
+  }
+
+  /**
+   * Return part or all of what the payer's Shad wallets paid for a verified payment, each wallet
+   * its own share. A card's share is not refunded here; it is returned at the PSP. Idempotent on
+   * `merchantRefundRef`.
+   */
+  refund(paymentId: string, input: RefundInput): Promise<Refund> {
+    const body: Record<string, unknown> = {
+      merchant_refund_ref: input.merchantRefundRef,
+      amount_rial: input.amountRial,
+    };
+    if (input.reason) body.reason = input.reason;
+    return this.request<Refund>("POST", `/v1/payments/${encodeURIComponent(paymentId)}/refunds`, body);
+  }
+
+  /** A payment's refunds, oldest first. */
+  async listRefunds(paymentId: string): Promise<Refund[]> {
+    const page = await this.list<Refund>(`/v1/payments/${encodeURIComponent(paymentId)}/refunds`);
+    return page.items;
   }
 
   listPayments(cursor?: string, limit?: number): Promise<Page<Payment>> {

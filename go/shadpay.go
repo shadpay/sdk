@@ -39,6 +39,12 @@ const (
 	CodeInvalidState      = "INVALID_STATE"
 	CodeDuplicateRef      = "DUPLICATE_REF"
 	CodePaymentNotPayable = "PAYMENT_NOT_PAYABLE"
+	// CodePaymentNotRefundable: nothing on this payment can be refunded through ShadPay — it is
+	// not verified, or no Shad wallet paid any of it. A card's share is refunded at the PSP.
+	CodePaymentNotRefundable = "PAYMENT_NOT_REFUNDABLE"
+	// CodeRefundExceedsRefundable: the refund asks for more than the payer's wallets paid and
+	// have not already been given back.
+	CodeRefundExceedsRefundable = "REFUND_EXCEEDS_REFUNDABLE"
 	// CodeReverseNotSupported: the payment's PSP has no reverse before verify. ShadPay
 	// deliberately hides which PSP carried a payment, so a merchant cannot predict this — which
 	// is exactly why it has to be reachable from here.
@@ -76,6 +82,28 @@ type Payment struct {
 	State             string `json:"state"`
 	SettledAmountRial *int64 `json:"settled_amount_rial,omitempty"`
 	CreatedAt         string `json:"created_at"`
+}
+
+// Refund is money returned to the Shad wallets that paid for a payment. Status is PENDING while
+// it is on its way back and SUCCEEDED once every wallet has it; a PENDING refund completes on its
+// own, so read it again rather than refunding again.
+type Refund struct {
+	ID                string  `json:"id"`
+	PaymentID         string  `json:"payment_id"`
+	MerchantRefundRef string  `json:"merchant_refund_ref"`
+	AmountRial        int64   `json:"amount_rial"`
+	Status            string  `json:"status"`
+	Reason            string  `json:"reason,omitempty"`
+	CreatedAt         string  `json:"created_at"`
+	CompletedAt       *string `json:"completed_at,omitempty"`
+}
+
+// RefundInput is the payload for Refund. MerchantRefundRef is the idempotency key: repeating it
+// returns the existing refund instead of refunding again.
+type RefundInput struct {
+	MerchantRefundRef string
+	AmountRial        int64
+	Reason            string
 }
 
 // CreateResult is a created (or idempotently-returned existing) payment plus the payer redirect.
@@ -208,6 +236,33 @@ func (c *Client) Reverse(ctx context.Context, id string) (*Payment, error) {
 	return c.mutate(ctx, id, "reverse")
 }
 
+// Refund returns part or all of what the payer's Shad wallets paid for a verified payment, each
+// wallet its own share. A card's share is not refunded here; it is returned at the PSP. It is
+// idempotent on MerchantRefundRef.
+func (c *Client) Refund(ctx context.Context, paymentID string, in RefundInput) (*Refund, error) {
+	body := map[string]any{
+		"merchant_refund_ref": in.MerchantRefundRef,
+		"amount_rial":         in.AmountRial,
+	}
+	if in.Reason != "" {
+		body["reason"] = in.Reason
+	}
+	var out Refund
+	if err := c.do(ctx, http.MethodPost, "/v1/payments/"+url.PathEscape(paymentID)+"/refunds", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListRefunds returns a payment's refunds, oldest first.
+func (c *Client) ListRefunds(ctx context.Context, paymentID string) ([]Refund, error) {
+	page, err := listPage[Refund](ctx, c, "/v1/payments/"+url.PathEscape(paymentID)+"/refunds", "", 0)
+	if err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
 func (c *Client) mutate(ctx context.Context, id, action string) (*Payment, error) {
 	var out Payment
 	path := "/v1/payments/" + url.PathEscape(id) + "/" + action
@@ -229,7 +284,7 @@ func (c *Client) ListSettlements(ctx context.Context, cursor string, limit int) 
 }
 
 // LedgerEntry is one signed line in the merchant's ledger. Amounts are integer Rial: a capture
-// is positive, a fee and a reversal are negative.
+// is positive, a fee and a reversal are negative, and a fee given back with a refund is positive.
 type LedgerEntry struct {
 	ID           string `json:"id"`
 	PaymentID    string `json:"payment_id,omitempty"`

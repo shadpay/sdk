@@ -27,6 +27,8 @@ const KNOWN_CODES: Record<string, true> = {
   INVALID_STATE: true,
   DUPLICATE_REF: true,
   PAYMENT_NOT_PAYABLE: true,
+  PAYMENT_NOT_REFUNDABLE: true,
+  REFUND_EXCEEDS_REFUNDABLE: true,
   REVERSE_NOT_SUPPORTED: true,
   RATE_LIMITED: true,
   PSP_ERROR: true,
@@ -56,6 +58,8 @@ describe("the merchant API contract", () => {
     await c.getPayment("PID");
     await c.verify("PID");
     await c.reverse("PID");
+    await c.refund("PID", { merchantRefundRef: "R1", amountRial: 1 });
+    await c.listRefunds("PID");
     await c.listPayments();
     await c.listSettlements();
     await c.listLedger();

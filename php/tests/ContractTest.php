@@ -43,6 +43,8 @@ final class ContractTest extends TestCase
         $client->getPayment('PID');
         $client->verify('PID');
         $client->reverse('PID');
+        $client->refund('PID', 'R1', 1);
+        $client->listRefunds('PID');
         $client->listPayments();
         $client->listSettlements();
         $client->listLedger();
@@ -68,6 +70,8 @@ final class ContractTest extends TestCase
             Client::CODE_INVALID_STATE,
             Client::CODE_DUPLICATE_REF,
             Client::CODE_PAYMENT_NOT_PAYABLE,
+            Client::CODE_PAYMENT_NOT_REFUNDABLE,
+            Client::CODE_REFUND_EXCEEDS_REFUNDABLE,
             Client::CODE_REVERSE_NOT_SUPPORTED,
             Client::CODE_RATE_LIMITED,
             Client::CODE_PSP_ERROR,

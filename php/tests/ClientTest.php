@@ -66,6 +66,35 @@ final class ClientTest extends TestCase
         $this->assertStringContainsString('limit=2', $captured['url']);
     }
 
+    public function testRefund(): void
+    {
+        $captured = [];
+        $client = $this->clientReturning(201, ['data' => [
+            'id' => 'r1', 'payment_id' => 'p1', 'merchant_refund_ref' => 'RFD-1',
+            'amount_rial' => 500000, 'status' => 'SUCCEEDED',
+        ]], $captured);
+
+        $r = $client->refund('p1', 'RFD-1', 500000);
+        $this->assertSame('SUCCEEDED', $r['status']);
+        $this->assertSame('POST', $captured['method']);
+        $this->assertStringEndsWith('/v1/payments/p1/refunds', $captured['url']);
+        $this->assertSame(['merchant_refund_ref' => 'RFD-1', 'amount_rial' => 500000], json_decode($captured['body'], true));
+    }
+
+    public function testRefundTooLargeMapsToApiError(): void
+    {
+        $captured = [];
+        $client = $this->clientReturning(409, ['error' => ['code' => 'REFUND_EXCEEDS_REFUNDABLE', 'message' => 'too much']], $captured);
+
+        try {
+            $client->refund('p1', 'R', 1);
+            $this->fail('expected ApiError');
+        } catch (ApiError $e) {
+            $this->assertSame(Client::CODE_REFUND_EXCEEDS_REFUNDABLE, $e->code);
+            $this->assertSame(409, $e->status);
+        }
+    }
+
     public function testErrorMapsToApiError(): void
     {
         $captured = [];

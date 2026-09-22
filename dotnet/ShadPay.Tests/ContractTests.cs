@@ -65,6 +65,8 @@ public class ContractTests
         await client.GetPaymentAsync("PID");
         await client.VerifyAsync("PID");
         await client.ReverseAsync("PID");
+        await client.RefundAsync("PID", "R1", 1);
+        await client.ListRefundsAsync("PID");
         await client.ListPaymentsAsync();
         await client.ListSettlementsAsync();
         await client.ListLedgerAsync();
@@ -90,6 +92,8 @@ public class ContractTests
             ErrorCodes.InvalidState,
             ErrorCodes.DuplicateRef,
             ErrorCodes.PaymentNotPayable,
+            ErrorCodes.PaymentNotRefundable,
+            ErrorCodes.RefundExceedsRefundable,
             ErrorCodes.ReverseNotSupported,
             ErrorCodes.RateLimited,
             ErrorCodes.PspError,

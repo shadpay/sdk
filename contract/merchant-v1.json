@@ -5,8 +5,10 @@
     "GET /v1/ledger",
     "GET /v1/payments",
     "GET /v1/payments/{id}",
+    "GET /v1/payments/{id}/refunds",
     "GET /v1/settlements",
     "POST /v1/payments",
+    "POST /v1/payments/{id}/refunds",
     "POST /v1/payments/{id}/reverse",
     "POST /v1/payments/{id}/verify"
   ],
@@ -18,8 +20,10 @@
     "IP_NOT_ALLOWED",
     "NOT_FOUND",
     "PAYMENT_NOT_PAYABLE",
+    "PAYMENT_NOT_REFUNDABLE",
     "PSP_ERROR",
     "RATE_LIMITED",
+    "REFUND_EXCEEDS_REFUNDABLE",
     "REVERSE_NOT_SUPPORTED",
     "UNAUTHENTICATED",
     "VALIDATION_ERROR"

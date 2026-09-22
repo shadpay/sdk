@@ -23,6 +23,13 @@ final class Client
     public const CODE_DUPLICATE_REF = 'DUPLICATE_REF';
     public const CODE_PAYMENT_NOT_PAYABLE = 'PAYMENT_NOT_PAYABLE';
     /**
+     * Nothing on this payment can be refunded through ShadPay: it is not verified, or no Shad
+     * wallet paid any of it. A card's share is refunded at the PSP.
+     */
+    public const CODE_PAYMENT_NOT_REFUNDABLE = 'PAYMENT_NOT_REFUNDABLE';
+    /** The refund asks for more than the payer's wallets paid and have not already been given back. */
+    public const CODE_REFUND_EXCEEDS_REFUNDABLE = 'REFUND_EXCEEDS_REFUNDABLE';
+    /**
      * The payment's PSP has no reverse before verify. ShadPay hides which PSP carried a
      * payment, so a merchant cannot predict this — which is why it has to be reachable here.
      */
@@ -108,6 +115,33 @@ final class Client
     public function reverse(string $id): array
     {
         return $this->request('POST', '/v1/payments/' . rawurlencode($id) . '/reverse')['data'];
+    }
+
+    /**
+     * Return part or all of what the payer's Shad wallets paid for a verified payment, each wallet
+     * its own share. A card's share is not refunded here; it is returned at the PSP. Idempotent on
+     * $merchantRefundRef. A refund whose status is PENDING completes on its own: read it again with
+     * listRefunds rather than refunding again.
+     *
+     * @return array<string,mixed>
+     */
+    public function refund(string $paymentId, string $merchantRefundRef, int $amountRial, string $reason = ''): array
+    {
+        $body = ['merchant_refund_ref' => $merchantRefundRef, 'amount_rial' => $amountRial];
+        if ($reason !== '') {
+            $body['reason'] = $reason;
+        }
+        return $this->request('POST', '/v1/payments/' . rawurlencode($paymentId) . '/refunds', $body)['data'];
+    }
+
+    /**
+     * A payment's refunds, oldest first.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function listRefunds(string $paymentId): array
+    {
+        return $this->listPage('/v1/payments/' . rawurlencode($paymentId) . '/refunds', null, 0)['items'];
     }
 
     /** @return array{items:array<int,array<string,mixed>>,next_cursor:?string,has_more:bool} */

@@ -31,12 +31,15 @@ catch (ApiException e)
 ```
 
 ## Methods
-`CreatePaymentAsync` · `GetPaymentAsync` · `VerifyAsync` · `ReverseAsync` ·
+`CreatePaymentAsync` · `GetPaymentAsync` · `VerifyAsync` · `ReverseAsync` · `RefundAsync` · `ListRefundsAsync` ·
 `ListPaymentsAsync` · `ListSettlementsAsync` · `BalanceAsync`.
 
 ## Notes
 - **Auth:** token sent as `X-Token`; your server must be on the merchant IP allowlist.
 - **Idempotency:** reuse `merchantRef` to safely retry create.
+- **Refunds:** `RefundAsync(paymentId, merchantRefundRef, amountRial, reason)` returns only what
+  the payer's Shad wallets paid; a card's share is refunded at the PSP. Reuse `merchantRefundRef`
+  to retry safely. A `PENDING` refund completes on its own — read it with `ListRefundsAsync`.
 - **Errors:** non-2xx responses throw `ApiException` with a stable `.Code` (e.g.
   `ErrorCodes.PaymentNotPayable`).
 - **The redirect result is non-authoritative** — always `VerifyAsync` to learn the outcome.

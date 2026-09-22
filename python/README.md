@@ -31,12 +31,15 @@ except ApiError as e:
 ```
 
 ## Methods
-`create_payment` · `get_payment` · `verify` · `reverse` · `list_payments` · `list_settlements`
+`create_payment` · `get_payment` · `verify` · `reverse` · `refund` · `list_refunds` · `list_payments` · `list_settlements`
 · `balance`.
 
 ## Notes
 - **Auth:** token sent as `X-Token`; your server must be on the merchant IP allowlist.
 - **Idempotency:** reuse `merchant_ref` to safely retry create.
+- **Refunds:** `refund(payment_id, merchant_refund_ref, amount_rial, reason="")` returns only what
+  the payer's Shad wallets paid; a card's share is refunded at the PSP. Reuse `merchant_refund_ref`
+  to retry safely. A `PENDING` refund completes on its own — read it with `list_refunds`.
 - **Errors:** non-2xx responses raise `ApiError` with a stable `.code` (e.g.
   `PAYMENT_NOT_PAYABLE`).
 - **The redirect result is non-authoritative** — always `verify` to learn the outcome.

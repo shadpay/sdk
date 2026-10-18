@@ -34,6 +34,16 @@ describe("ShadPayClient", () => {
     expect(JSON.parse(calls[0].init.body as string)).toMatchObject({ merchant_ref: "ref-1", amount_rial: 50000 });
   });
 
+  it("names the paying user only when given one", async () => {
+    const { impl, calls } = stubFetch(201, { data: { id: "p1", redirect_url: "https://pay/p1" } });
+    const c = new ShadPayClient("https://api.test", "t", { fetch: impl });
+    await c.createPayment({ merchantRef: "r", amountRial: 1000, callbackURL: "https://m/cb", shadIdentifier: "09120000001" });
+    await c.createPayment({ merchantRef: "r", amountRial: 1000, callbackURL: "https://m/cb" });
+
+    expect(JSON.parse(calls[0].init.body as string).shad_identifier).toBe("09120000001");
+    expect(JSON.parse(calls[1].init.body as string)).not.toHaveProperty("shad_identifier");
+  });
+
   it("verifies and returns the payment", async () => {
     const { impl } = stubFetch(200, {
       data: { id: "p1", merchant_ref: "r", amount_rial: 50000, state: "VERIFIED", settled_amount_rial: 50000, created_at: "x" },

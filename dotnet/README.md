@@ -49,3 +49,14 @@ catch (ApiException e)
 ```bash
 dotnet test ShadPay.Tests/ShadPay.Tests.csproj
 ```
+
+## Naming the payer
+
+If you know the paying user's Shad identifier, pass it when you create the payment. It is
+optional. It puts the payment into the user's ShadPay wallet history whether they pay from a wallet
+or by card, and gives a card payment their wallet to fall back on if the bank cannot return money
+to the card. If the user signs in at the checkout, their own sign-in takes its place.
+
+```csharp
+await client.CreatePaymentAsync("order-1001", 500_000, "https://shop.example/pay/return", user.ShadIdentifier);
+```

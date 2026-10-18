@@ -80,15 +80,23 @@ final class Client
      * Create a payment (idempotent on merchant_ref) and return the created payment plus
      * 'redirect_url'.
      *
+     * $shadIdentifier is the paying user's Shad identifier, when you know it. It puts the payment
+     * into the user's wallet history however they pay, and gives a card payment their wallet to
+     * fall back on.
+     *
      * @return array<string,mixed>
      */
-    public function createPayment(string $merchantRef, int $amountRial, string $callbackUrl): array
+    public function createPayment(string $merchantRef, int $amountRial, string $callbackUrl, ?string $shadIdentifier = null): array
     {
-        return $this->request('POST', '/v1/payments', [
+        $body = [
             'merchant_ref' => $merchantRef,
             'amount_rial' => $amountRial,
             'callback_url' => $callbackUrl,
-        ])['data'];
+        ];
+        if ($shadIdentifier !== null && $shadIdentifier !== '') {
+            $body['shad_identifier'] = $shadIdentifier;
+        }
+        return $this->request('POST', '/v1/payments', $body)['data'];
     }
 
     /** @return array<string,mixed> */

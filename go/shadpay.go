@@ -146,6 +146,10 @@ type CreateInput struct {
 	MerchantRef string
 	AmountRial  int64
 	CallbackURL string
+	// ShadIdentifier is the paying user's Shad identifier, when you know it. Optional. It puts the
+	// payment into the user's wallet history however they pay, and gives a card payment their
+	// wallet to fall back on.
+	ShadIdentifier string
 }
 
 // Client talks to one ShadPay environment with one merchant token.
@@ -208,6 +212,9 @@ func (c *Client) CreatePayment(ctx context.Context, in CreateInput) (*CreateResu
 		"merchant_ref": in.MerchantRef,
 		"amount_rial":  in.AmountRial,
 		"callback_url": in.CallbackURL,
+	}
+	if in.ShadIdentifier != "" {
+		body["shad_identifier"] = in.ShadIdentifier
 	}
 	var out CreateResult
 	if err := c.do(ctx, http.MethodPost, "/v1/payments", body, &out); err != nil {

@@ -222,13 +222,22 @@ class Client:
         self._timeout = timeout
         self._retries = max(0, retries)
 
-    def create_payment(self, merchant_ref: str, amount_rial: int, callback_url: str) -> CreateResult:
-        """Create a payment (idempotent on merchant_ref) and return the payer redirect URL."""
-        data = self._request("POST", "/v1/payments", {
+    def create_payment(self, merchant_ref: str, amount_rial: int, callback_url: str,
+                       shad_identifier: Optional[str] = None) -> CreateResult:
+        """Create a payment (idempotent on merchant_ref) and return the payer redirect URL.
+
+        shad_identifier is the paying user's Shad identifier, when you know it. It puts the
+        payment into the user's wallet history however they pay, and gives a card payment their
+        wallet to fall back on.
+        """
+        body = {
             "merchant_ref": merchant_ref,
             "amount_rial": amount_rial,
             "callback_url": callback_url,
-        })["data"]
+        }
+        if shad_identifier:
+            body["shad_identifier"] = shad_identifier
+        data = self._request("POST", "/v1/payments", body)["data"]
         return CreateResult.from_dict(data)
 
     def get_payment(self, payment_id: str) -> Payment:

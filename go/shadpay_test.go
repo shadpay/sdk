@@ -270,3 +270,29 @@ func TestRefund_MapsRefundExceedsRefundable(t *testing.T) {
 		t.Fatalf("err = %v, want %s", err, CodeRefundExceedsRefundable)
 	}
 }
+
+// The paying user is named only when the caller knows them; an empty one is not sent at all.
+func TestCreatePayment_NamesThePayerOnlyWhenGiven(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"data":{"id":"p1","merchant_ref":"ref-1","amount_rial":50000,"state":"CREATED","created_at":"2026-01-01T00:00:00Z","redirect_url":"https://pay/p1"}}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok")
+	for _, id := range []string{"09120000001", ""} {
+		if _, err := c.CreatePayment(context.Background(), CreateInput{MerchantRef: "ref-1", AmountRial: 50000, CallbackURL: "https://m/cb", ShadIdentifier: id}); err != nil {
+			t.Fatalf("CreatePayment: %v", err)
+		}
+	}
+	if bodies[0]["shad_identifier"] != "09120000001" {
+		t.Fatalf("first body = %v, want the payer named", bodies[0])
+	}
+	if _, sent := bodies[1]["shad_identifier"]; sent {
+		t.Fatalf("second body = %v, want no payer field", bodies[1])
+	}
+}

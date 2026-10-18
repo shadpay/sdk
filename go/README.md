@@ -67,3 +67,15 @@ func main() {
 - **Errors:** non-2xx responses become `*APIError` with a stable `Code` (e.g.
   `shadpay.CodePaymentNotPayable`). Use `AsAPIError` to unwrap.
 - **Redirect result is non-authoritative** — always `Verify` to learn the real outcome.
+
+## Naming the payer
+
+If you know the paying user's Shad identifier, pass it when you create the payment. It is
+optional. It puts the payment into the user's ShadPay wallet history whether they pay from a wallet
+or by card, and gives a card payment their wallet to fall back on if the bank cannot return money
+to the card. If the user signs in at the checkout, their own sign-in takes its place.
+
+```go
+res, err := c.CreatePayment(ctx, shadpay.CreateInput{MerchantRef: "order-1001", AmountRial: 500_000,
+	CallbackURL: "https://shop.example/pay/return", ShadIdentifier: user.ShadIdentifier})
+```

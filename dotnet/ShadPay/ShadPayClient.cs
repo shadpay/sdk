@@ -160,6 +160,14 @@ public sealed class ShadPayClient
 
     /// <summary>Create a payment (idempotent on merchantRef) and get the payer redirect URL.</summary>
     public Task<CreateResult> CreatePaymentAsync(string merchantRef, long amountRial, string callbackUrl, CancellationToken ct = default)
+        => CreatePaymentAsync(merchantRef, amountRial, callbackUrl, null, ct);
+
+    /// <summary>
+    /// Create a payment naming the paying user. <paramref name="shadIdentifier"/> is their Shad
+    /// identifier, when you know it: it puts the payment into the user's wallet history however
+    /// they pay, and gives a card payment their wallet to fall back on.
+    /// </summary>
+    public Task<CreateResult> CreatePaymentAsync(string merchantRef, long amountRial, string callbackUrl, string? shadIdentifier, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object>
         {
@@ -167,6 +175,10 @@ public sealed class ShadPayClient
             ["amount_rial"] = amountRial,
             ["callback_url"] = callbackUrl,
         };
+        if (!string.IsNullOrEmpty(shadIdentifier))
+        {
+            body["shad_identifier"] = shadIdentifier;
+        }
         return RequestAsync<CreateResult>(HttpMethod.Post, "/v1/payments", body, ct);
     }
 

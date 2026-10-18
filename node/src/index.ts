@@ -162,6 +162,11 @@ export interface CreateInput {
   merchantRef: string;
   amountRial: number;
   callbackURL: string;
+  /**
+   * The paying user's Shad identifier, when you know it. Optional. It puts the payment into the
+   * user's wallet history however they pay, and gives a card payment their wallet to fall back on.
+   */
+  shadIdentifier?: string;
 }
 
 export interface ClientOptions {
@@ -207,6 +212,7 @@ export class ShadPayClient {
       merchant_ref: input.merchantRef,
       amount_rial: input.amountRial,
       callback_url: input.callbackURL,
+      ...(input.shadIdentifier ? { shad_identifier: input.shadIdentifier } : {}),
     });
   }
 

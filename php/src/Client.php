@@ -8,7 +8,7 @@ namespace ShadPay;
  * ShadPay merchant API client (the /v1 surface).
  *
  * Thin wrapper over the standard response envelope and error codes. All amounts are integer
- * Rial — never floats; convert to Toman for display in your own code. Responses are returned as
+ * Rial — never floats, sent and returned as is. Responses are returned as
  * associative arrays keyed exactly as the API returns them (e.g. 'amount_rial', 'redirect_url').
  */
 final class Client

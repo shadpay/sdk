@@ -17,7 +17,7 @@ client = Client("https://api.shadpay.ir", "YOUR_MERCHANT_TOKEN")
 # Create a payment (idempotent on merchant_ref) and redirect the payer.
 res = client.create_payment(
     merchant_ref="order-1001",
-    amount_rial=500_000,   # 50,000 Toman
+    amount_rial=500_000,   # 500,000 Rial
     callback_url="https://shop.example/pay/return",
 )
 # redirect the browser to res.redirect_url

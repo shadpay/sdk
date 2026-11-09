@@ -1,5 +1,5 @@
 // ShadPay Node/TypeScript SDK — a thin client over the merchant API (/v1). All amounts are
-// integer Rial; convert to Toman for display in your own code.
+// integer Rial, sent and returned as is.
 
 /** Stable error codes returned by the API (see docs/api-design.md). */
 export type ErrorCode =

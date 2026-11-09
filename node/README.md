@@ -17,7 +17,7 @@ const client = new ShadPayClient("https://api.shadpay.ir", process.env.SHADPAY_T
 // Create a payment (idempotent on merchantRef) and redirect the payer.
 const res = await client.createPayment({
   merchantRef: "order-1001",
-  amountRial: 500_000, // 50,000 Toman
+  amountRial: 500_000, // 500,000 Rial
   callbackURL: "https://shop.example/pay/return",
 });
 // redirect the browser to res.redirect_url

@@ -1,6 +1,6 @@
 // Package shadpay is the Go client for the ShadPay merchant API (the /v1 surface). It is a thin,
 // idiomatic wrapper over the standard response envelope and error codes. All amounts are integer
-// Rial — never floats; convert to Toman for display in your own code.
+// Rial — never floats, sent and returned as is.
 package shadpay
 
 import (

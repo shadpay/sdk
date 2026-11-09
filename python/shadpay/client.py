@@ -1,7 +1,7 @@
 """ShadPay merchant API client (the /v1 surface).
 
 Thin, dependency-free wrapper over the standard response envelope and error codes. All amounts
-are integer Rial — never floats; convert to Toman for display in your own code.
+are integer Rial — never floats, sent and returned as is.
 """
 
 from __future__ import annotations

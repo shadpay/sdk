@@ -25,7 +25,7 @@ func main() {
 	// Create a payment (idempotent on merchant_ref) and redirect the payer.
 	res, err := c.CreatePayment(ctx, shadpay.CreateInput{
 		MerchantRef: "order-1001",
-		AmountRial:  500_000, // 50,000 Toman
+		AmountRial:  500_000, // 500,000 Rial
 		CallbackURL: "https://shop.example/pay/return",
 	})
 	if err != nil {

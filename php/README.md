@@ -13,7 +13,7 @@ composer require shadpay/sdk
 use ShadPay\Client;
 use ShadPay\ApiError;
 
-$client = new Client('https://api.shadpay.ir', getenv('SHADPAY_TOKEN'));
+$client = new Client('https://pay.shad.ir/backend', getenv('SHADPAY_TOKEN'));
 
 // Create a payment (idempotent on merchant_ref) and redirect the payer.
 $res = $client->createPayment('order-1001', 500000, 'https://shop.example/pay/return');

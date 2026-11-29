@@ -12,7 +12,7 @@ dotnet add package ShadPay.Sdk
 ```csharp
 using ShadPay;
 
-var client = new ShadPayClient("https://api.shadpay.ir", Environment.GetEnvironmentVariable("SHADPAY_TOKEN")!);
+var client = new ShadPayClient("https://pay.shad.ir/backend", Environment.GetEnvironmentVariable("SHADPAY_TOKEN")!);
 
 // Create a payment (idempotent on merchantRef) and redirect the payer.
 var res = await client.CreatePaymentAsync("order-1001", 500_000, "https://shop.example/pay/return");

@@ -12,7 +12,7 @@ pip install shadpay
 ```python
 from shadpay import Client, ApiError
 
-client = Client("https://api.shadpay.ir", "YOUR_MERCHANT_TOKEN")
+client = Client("https://pay.shad.ir/backend", "YOUR_MERCHANT_TOKEN")
 
 # Create a payment (idempotent on merchant_ref) and redirect the payer.
 res = client.create_payment(

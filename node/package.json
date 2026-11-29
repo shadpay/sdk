@@ -1,8 +1,21 @@
 {
   "name": "@shadpay/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ShadPay merchant API client for Node.js",
   "license": "MIT",
+  "homepage": "https://github.com/shadpay/sdk/tree/main/node#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shadpay/sdk.git",
+    "directory": "node"
+  },
+  "bugs": {
+    "url": "https://github.com/shadpay/sdk/issues"
+  },
+  "keywords": ["shadpay", "payment", "gateway", "iran", "psp", "sdk"],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

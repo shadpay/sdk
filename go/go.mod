@@ -1,3 +1,3 @@
-module gitlab.noyanet.ir/shad-core/shadpay/sdk/go
+module github.com/shadpay/sdk/go
 
-go 1.25
+go 1.22

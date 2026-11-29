@@ -3,7 +3,7 @@
 Thin Go client for the ShadPay merchant API (`/v1`). All amounts are **integer Rial**.
 
 ```bash
-go get gitlab.noyanet.ir/shad-core/shadpay/sdk/go
+go get github.com/shadpay/sdk/go@v0.1.0
 ```
 
 ## Usage
@@ -15,11 +15,11 @@ import (
 	"context"
 	"fmt"
 
-	shadpay "gitlab.noyanet.ir/shad-core/shadpay/sdk/go"
+	shadpay "github.com/shadpay/sdk/go"
 )
 
 func main() {
-	c := shadpay.New("https://api.shadpay.ir", "YOUR_MERCHANT_TOKEN")
+	c := shadpay.New("https://pay.shad.ir/backend", "YOUR_MERCHANT_TOKEN")
 	ctx := context.Background()
 
 	// Create a payment (idempotent on merchant_ref) and redirect the payer.

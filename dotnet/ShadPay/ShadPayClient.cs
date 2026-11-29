@@ -136,9 +136,6 @@ public sealed class ShadPayClient
     private readonly string _baseUrl;
     private readonly string _token;
 
-    /// <param name="baseUrl">API root, e.g. "https://api.shadpay.ir".</param>
-    /// <param name="token">Merchant static API token (sent as X-Token).</param>
-    /// <param name="httpClient">Optional HttpClient (inject a handler to test or tune transport).</param>
     /// <summary>This client's version, sent as the User-Agent.</summary>
     public const string Version = "0.1.0";
 
@@ -151,6 +148,10 @@ public sealed class ShadPayClient
     /// </summary>
     public int Retries { get; init; } = 2;
 
+    /// <summary>Create a ShadPay API client.</summary>
+    /// <param name="baseUrl">API root, e.g. "https://pay.shad.ir/backend".</param>
+    /// <param name="token">Merchant static API token (sent as X-Token).</param>
+    /// <param name="httpClient">Optional HttpClient (inject a handler to test or tune transport).</param>
     public ShadPayClient(string baseUrl, string token, HttpClient? httpClient = null)
     {
         _baseUrl = baseUrl.TrimEnd('/');

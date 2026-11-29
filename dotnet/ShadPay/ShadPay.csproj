@@ -6,7 +6,21 @@
     <Nullable>enable</Nullable>
     <PackageId>ShadPay.Sdk</PackageId>
     <Version>0.1.0</Version>
-    <Description>ShadPay merchant API client for .NET</Description>
+    <Authors>ShadPay</Authors>
+    <Company>ShadPay</Company>
+    <Description>Official .NET client library for the ShadPay merchant API (/v1). All amounts are integer Rial.</Description>
+    <PackageTags>shadpay;payment;gateway;iran;psp;sdk</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/shadpay/sdk/tree/main/dotnet</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/shadpay/sdk.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>

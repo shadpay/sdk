@@ -2,6 +2,7 @@
   "name": "@shadpay/sdk",
   "version": "0.1.0",
   "description": "ShadPay merchant API client for Node.js",
+  "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

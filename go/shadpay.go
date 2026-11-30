@@ -24,7 +24,7 @@ const DefaultTimeout = 30 * time.Second
 // Version is this client's version, sent as the User-Agent. Without it every SDK request is
 // indistinguishable from curl server-side, so nobody can tell which clients merchants are
 // running, warn a version with a known bug, or plan a deprecation.
-const Version = "0.1.0"
+const Version = "1.2.0"
 
 const userAgent = "shadpay-go/" + Version
 

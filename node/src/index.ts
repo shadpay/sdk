@@ -27,7 +27,7 @@ export type ErrorCode =
   | (string & {});
 
 /** Sent as the User-Agent so a deployment can tell which client versions are in the field. */
-export const VERSION = "0.1.1";
+export const VERSION = "1.2.0";
 const USER_AGENT = `shadpay-node/${VERSION}`;
 
 export type PaymentState =

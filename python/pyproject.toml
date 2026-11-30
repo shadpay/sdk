@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shadpay"
-version = "0.1.0"
+version = "1.2.0"
 description = "Official Python client library for the ShadPay merchant API (/v1). All amounts are integer Rial."
 readme = "README.md"
 license = { text = "MIT" }

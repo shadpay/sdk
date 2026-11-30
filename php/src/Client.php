@@ -39,7 +39,7 @@ final class Client
      * Sent as the User-Agent. Without it every SDK request is indistinguishable from curl
      * server-side, so nobody can tell which clients merchants run or warn a version with a bug.
      */
-    public const VERSION = '0.1.0';
+    public const VERSION = '1.2.0';
 
     /**
      * Extra attempts a transient failure gets. Zero disables retrying.

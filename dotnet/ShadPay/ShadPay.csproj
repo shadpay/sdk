@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>ShadPay.Sdk</PackageId>
-    <Version>0.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>ShadPay</Authors>
     <Company>ShadPay</Company>
     <Description>Official .NET client library for the ShadPay merchant API (/v1). All amounts are integer Rial.</Description>

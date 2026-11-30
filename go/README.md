@@ -31,7 +31,7 @@ Designed for production financial systems, this package has **zero external depe
 ## Installation
 
 ```bash
-go get github.com/shadpay/sdk/go@v0.1.0
+go get github.com/shadpay/sdk/go@v1.2.0
 ```
 
 Import the package in your Go code:

@@ -31,7 +31,7 @@ except ApiError as e:
 ```
 
 ## Methods
-`create_payment` · `get_payment` · `verify` · `reverse` · `refund` · `list_refunds` · `list_payments` · `list_settlements`
+`create_payment` · `get_payment` · `verify` · `reverse` · `refund` · `list_refunds` · `list_payments` · `list_ledger` · `list_settlements`
 · `balance`.
 
 ## Notes

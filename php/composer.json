@@ -1,7 +1,14 @@
 {
   "name": "shadpay/sdk",
-  "description": "ShadPay merchant API client for PHP",
+  "description": "Official PHP client library for the ShadPay merchant API (/v1). All amounts are integer Rial.",
   "type": "library",
+  "license": "MIT",
+  "homepage": "https://github.com/shadpay/sdk/tree/main/php",
+  "keywords": ["shadpay", "payment", "gateway", "iran", "psp", "sdk"],
+  "support": {
+    "issues": "https://github.com/shadpay/sdk/issues",
+    "source": "https://github.com/shadpay/sdk"
+  },
   "require": {
     "php": ">=8.1",
     "ext-curl": "*",

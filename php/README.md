@@ -29,7 +29,7 @@ try {
 ```
 
 ## Methods
-`createPayment` · `getPayment` · `verify` · `reverse` · `refund` · `listRefunds` · `listPayments` · `listSettlements` ·
+`createPayment` · `getPayment` · `verify` · `reverse` · `refund` · `listRefunds` · `listPayments` · `listLedger` · `listSettlements` ·
 `balance`.
 
 ## Notes

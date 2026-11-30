@@ -14,6 +14,7 @@ node/node_modules/
 node/dist/
 # Python
 python/.venv/
+python/build/
 python/dist/
 python/*.egg-info/
 __pycache__/
